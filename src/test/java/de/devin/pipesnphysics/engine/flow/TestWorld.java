@@ -39,6 +39,8 @@ final class TestWorld implements FlowSite {
     final Map<Cell, Slot> slots = new LinkedHashMap<>();
     final Set<Cell> vertical = new HashSet<>();
     final Map<Integer, Tank> tanks = new LinkedHashMap<>();
+    /** Running pumps by node index; a pump node absent here is off. */
+    final Map<Integer, de.devin.pipesnphysics.engine.PumpState> pumps = new HashMap<>();
     SettleNote[] lastNotes = new SettleNote[0];
 
     TestWorld(Graph graph) {
@@ -80,14 +82,13 @@ final class TestWorld implements FlowSite {
 
     /** The real solve alone, without executing it. */
     Solution solve() {
-        return FluidSolve.solve(new FluidSolve.Input(graph, columns(), Map.of(), statics(), this,
+        return FluidSolve.solve(new FluidSolve.Input(graph, columns(), pumps, statics(), this,
                 params(), kind -> 1000));
     }
 
     /** One full game tick: the real solve, then the executor running what it decided. */
     Solution tickSolved() {
-        Solution solution = FluidSolve.solve(new FluidSolve.Input(graph, columns(), Map.of(), statics(), this,
-                params(), kind -> 1000));
+        Solution solution = solve();
         Map<Integer, Vessel> vessels = new HashMap<>();
         for (Map.Entry<Integer, Tank> entry : tanks.entrySet()) {
             vessels.put(entry.getKey(), entry.getValue().snapshot());
@@ -181,8 +182,11 @@ final class TestWorld implements FlowSite {
     @Override public boolean conducts(Cell from, Cell to, Parcel fluid) { return true; }
     @Override public boolean conductsAlong(List<Cell> path, Parcel fluid) { return true; }
     @Override public boolean fluidReachesPipe(Cell vessel, Cell opening, double fillFraction) { return true; }
-    @Override public boolean pumpRunning(Node pump) { return false; }
-    @Override public int pumpFlowCapMb(Node pump) { return 0; }
+    @Override public boolean pumpRunning(Node pump) { return pumps.containsKey(pump.index()); }
+    @Override public int pumpFlowCapMb(Node pump) {
+        var state = pumps.get(pump.index());
+        return state == null ? 0 : (int) (state.head() * state.internalConductance());
+    }
 
     // ---------------------------------------------------------------- storage
 

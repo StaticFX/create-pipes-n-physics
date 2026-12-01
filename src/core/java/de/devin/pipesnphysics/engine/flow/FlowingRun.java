@@ -33,6 +33,7 @@ final class FlowingRun {
     private final int solvedRateMb;
     /** The plug depth this run flows at — what every gate below requires instead of a full cell. */
     private final int flowDepthMb;
+    private final boolean[] climbing;
     private final boolean flowsAToB;
     /** Cells upstream→downstream; empty when the endpoints touch directly (or cells hold nothing). */
     private final List<Cell> cells;
@@ -56,6 +57,30 @@ final class FlowingRun {
         this.cells = network.cellCapacity <= 0 ? List.of()
                 : flowsAToB ? edge.pipes() : edge.pipes().reversed();
         this.exitBudget = solvedRateMb;
+        this.climbing = climbingCells();
+    }
+
+    /**
+     * Which cells the flow CLIMBS through: the next position downstream stands higher, or the one
+     * upstream lower. Those carry a FULL column whatever the rate — fluid cannot be lifted up a
+     * pipe as a shallow stream, only pushed as a column — so a slow pumped riser no longer showed
+     * every cell a third full (#84). Level and falling cells keep the rate's depth: a slow stream
+     * really does run shallow along a level or descending pipe.
+     */
+    private boolean[] climbingCells() {
+        boolean[] climbs = new boolean[cells.size()];
+        for (int i = 0; i < cells.size(); i++) {
+            Cell here = cells.get(i);
+            Cell before = i == 0 ? network.graph.node(upstreamNode()).pos() : cells.get(i - 1);
+            Cell after = i == cells.size() - 1 ? network.graph.node(downstreamNode()).pos() : cells.get(i + 1);
+            climbs[i] = after.y() > here.y() || before.y() < here.y();
+        }
+        return climbs;
+    }
+
+    /** The depth the cell at {@code index} must carry before its column moves on. */
+    private int depthAt(int index) {
+        return climbing[index] ? network.cellCapacity : flowDepthMb;
     }
 
     int upstreamNode() {
@@ -130,7 +155,7 @@ final class FlowingRun {
         }
         CellStore tail = network.cellAt(cells.getLast());
         if (tail != null) {
-            int moved = plugMove(tail, slot, exitBudget);
+            int moved = plugMove(tail, cells.size() - 1, slot, exitBudget);
             exitBudget -= moved;
             pass.ledger().moved(edge, moved);
         }
@@ -163,7 +188,7 @@ final class FlowingRun {
             CellStore from = network.cellAt(cells.get(i));
             CellStore to = network.cellAt(cells.get(i + 1));
             if (from == null || to == null) continue;
-            pass.ledger().moved(edge, plugMove(from, to, solvedRateMb));
+            pass.ledger().moved(edge, plugMove(from, i, to, solvedRateMb));
         }
     }
 
@@ -193,8 +218,9 @@ final class FlowingRun {
     private void deliverFromTail(Reservoir sink) {
         CellStore tail = network.cellAt(cells.getLast());
         if (tail == null) return;
-        boolean arrived = tail.amount() < flowDepthMb && columnFullyArrived();
-        if (tail.amount() < flowDepthMb && !arrived) return;
+        int tailDepth = depthAt(cells.size() - 1);
+        boolean arrived = tail.amount() < tailDepth && columnFullyArrived();
+        if (tail.amount() < tailDepth && !arrived) return;
         int budget = Math.min(exitBudget, tail.amount());
         if (budget > 0) {
             int filled = sink.fill(tail.fluid(), budget);
@@ -243,8 +269,9 @@ final class FlowingRun {
             if (tail.amount() > 0 && !Parcel.same(tail.fluid(), wanted)) {
                 return 0;
             }
-            boolean arrived = tail.amount() < flowDepthMb && columnFullyArrived();
-            if (tail.amount() < flowDepthMb && !arrived) return 0;
+            int tailDepth = depthAt(cells.size() - 1);
+            boolean arrived = tail.amount() < tailDepth && columnFullyArrived();
+            if (tail.amount() < tailDepth && !arrived) return 0;
             got = tail.amount() > 0 ? tail.extract(budget).amount() : 0;
             // The wire-remnant pull-through: the consumer reaches past the arrived column into
             // the source's last dregs, which a consumers-first tick could never catch in the tail.
@@ -327,11 +354,11 @@ final class FlowingRun {
      * carries the flow depth. A wet destination (the front itself, or a draining column) moves
      * freely.
      */
-    private int plugMove(CellStore from, CellStore to, int amount) {
+    private int plugMove(CellStore from, int fromIndex, CellStore to, int amount) {
         // A column that has fully ARRIVED may cross a dry boundary below the depth — otherwise the
         // last sub-depth parcel parks one cell short of the end for good, which is the same
         // deadlock the delivery gate has been relieved of since the arrived-column rule shipped.
-        if (to.amount() <= 0 && from.amount() < flowDepthMb && !columnFullyArrived()) return 0;
+        if (to.amount() <= 0 && from.amount() < depthAt(fromIndex) && !columnFullyArrived()) return 0;
         return from.moveInto(to, amount);
     }
 
