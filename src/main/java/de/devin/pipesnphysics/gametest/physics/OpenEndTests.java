@@ -621,6 +621,37 @@ public class OpenEndTests {
      * NOTHING. A hard vacuum is NOT suction — only a running pump is, and this rig has none
      * ({@link #sideMouthDrinksUnderPumpSuction} is the pumped twin).
      */
+    /**
+     * Issue #88: a pipe opening SIDEWAYS into a pool drains it with no pump. The vertical-only rule for
+     * unpumped mouths exists to stop a sideways mouth reclaiming its own spill, which cannot happen
+     * with a SELF-REGENERATING body — draining one leaves it in place, and a mouth facing a source
+     * cannot spill into it. Same rig as {@link #horizontalMouthDoesNotSuckInWater}, which keeps the
+     * lone, finite source refused; here a 2×2 pool on stone stands in front of the mouth instead.
+     */
+    @GameTest(template = "physics/horizontal_mouth", templateNamespace = PipesNPhysics.ID, timeoutTicks = 100)
+    public static void horizontalMouthDrinksARegeneratingPool(GameTestHelper helper) {
+        BlockPos tank = new BlockPos(1, 1, 1);
+        BlockPos riser = new BlockPos(1, 2, 1);
+        BlockPos source = new BlockPos(3, 2, 1);    // the block the horizontal mouth faces
+        List<BlockPos> pool = List.of(source, new BlockPos(4, 2, 1), new BlockPos(3, 2, 0), new BlockPos(4, 2, 0));
+
+        helper.runAfterDelay(8, () -> {
+            drain(helper, tank);
+            for (BlockPos water : pool) {
+                helper.setBlock(water.below(), Blocks.STONE);
+                helper.setBlock(water, Blocks.WATER.defaultBlockState());
+            }
+        });
+        helper.runAfterDelay(12, () -> {
+            Graph graph = GraphBuilder.build(helper.getLevel(), helper.absolutePos(riser));
+            Solution sol = FlowSolver.solve(helper.getLevel(), graph);
+            boolean intake = sol.transfers().stream()
+                    .anyMatch(t -> CoreGraphs.pos(t.from()).equals(helper.absolutePos(source)));
+            if (!intake) helper.fail("a sideways mouth did not drain the pool it opens into" + dump(helper, riser));
+            else helper.succeed();
+        });
+    }
+
     @GameTest(template = "physics/horizontal_mouth", templateNamespace = PipesNPhysics.ID, timeoutTicks = 100)
     public static void horizontalMouthDoesNotSuckInWater(GameTestHelper helper) {
         // horizontal_mouth: tank(1,1,1) — riser(1,2,1) — flat mouthPipe(2,2,1) whose EAST face opens

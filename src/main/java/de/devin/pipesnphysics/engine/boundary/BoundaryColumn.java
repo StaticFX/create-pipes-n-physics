@@ -475,12 +475,16 @@ public final class BoundaryColumn {
                                                 boolean networkSpilled, boolean verticalMouth) {
         FluidStack drainable = VanillaFluidTargets.drainBlock(level, pos, state, true);
         if (!drainable.isEmpty()) return drainable;
-        if (!verticalMouth) return FluidStack.EMPTY;
         FluidState fluidState = state.getFluidState();
         if (!fluidState.isSource()) return FluidStack.EMPTY;
+        // A SELF-REGENERATING body (a pool, a lake) may be tapped through ANY face (#88). The vertical
+        // rule below only stops a sideways mouth reclaiming its own spill, and that cannot happen
+        // here: draining such a source leaves it in place (Create's own refill test), so there is no
+        // place-and-remove cycle to orbit, and a mouth facing a source block cannot spill into it.
         if (survivesDrain(level, pos, fluidState)) {
             return new FluidStack(fluidState.getType(), 1000);
         }
+        if (!verticalMouth) return FluidStack.EMPTY;
         if (!networkSpilled && !contested(level, pos)) {
             return new FluidStack(fluidState.getType(), 1000);
         }
