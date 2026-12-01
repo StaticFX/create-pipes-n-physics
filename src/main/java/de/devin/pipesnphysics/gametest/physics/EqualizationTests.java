@@ -504,8 +504,10 @@ public class EqualizationTests {
      * of mB of exhaust ({@code solved=220 actual=0} on the run, {@code give=412 take=0} on the walled
      * engine). Reported 2026-09-06, one day after the mirrored lip shipped.
      *
-     * Same fixture and the same 25% fill as the liquid case — which is the same wall, since the
-     * mirrored aperture also lands at 37.5% of the block — so only the exemption can let it give.
+     * Same fixture as the liquid case, at 30% fill: under the mirrored aperture's 37.5% (the same
+     * wall), so only the exemption can let it give — and over the 25% an EMPTY Create tank's gas
+     * head sits at since the cavity datum (its ceiling cap hangs 0.25 below the top), so there is
+     * drive at all. At 25% the two heads were exactly equal and nothing could move whatever the lip.
      * Own batch: the declaration is global. Skips when no lighter-than-air fluid is registered.
      */
     @GameTest(template = "physics/collision_u_below", templateNamespace = PipesNPhysics.ID,
@@ -527,7 +529,7 @@ public class EqualizationTests {
         FluidHandlerApi.declareSeparatePorts(Blocks.DIAMOND_BLOCK);
 
         helper.runAfterDelay(10, () -> {
-            TestSideHandlers.machineOutputAt(machinePos).setFluid(new FluidStack(gas, 8000));
+            TestSideHandlers.machineOutputAt(machinePos).setFluid(new FluidStack(gas, 9600));
             EngineTickHandler.markChanged(helper.getLevel(), helper.absolutePos(new BlockPos(4, 1, 1)));
         });
         helper.runAfterDelay(180, () -> {
