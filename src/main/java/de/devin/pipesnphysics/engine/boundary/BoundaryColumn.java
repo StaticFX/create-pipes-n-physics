@@ -165,6 +165,14 @@ public final class BoundaryColumn {
      * a relay endpoint, a Create multiblock tank, a hose pulley, or a generic handler.
      */
     public static BoundaryColumn resolve(Level level, Node handlerNode) {
+        return resolve(level, handlerNode, false);
+    }
+
+    /**
+     * @param pushedInto whether a running pump pushes into this handler (its outlet leads here) —
+     *   decides a RELAY's direction, see {@link #relayEndpoint}. Ask {@code MouthConditions} for it.
+     */
+    public static BoundaryColumn resolve(Level level, Node handlerNode, boolean pushedInto) {
         BlockPos pos = handlerNode.pos();
         Direction face = handlerNode.accessFace(); // side-specific handler face, or null
         IFluidHandler cap = findHandler(level, pos, face);
@@ -175,7 +183,7 @@ public final class BoundaryColumn {
         // to drain it (the equalization stall). Resolve it drain-priority and bottomless instead — exactly
         // like a hose pulley — so it is a one-way SOURCE while it holds fluid and a one-way SINK while
         // empty. See HandlerRoles#isRelayEndpoint.
-        if (HandlerRoles.isRelayEndpoint(level, pos)) return relayEndpoint(level, pos, face, cap);
+        if (HandlerRoles.isRelayEndpoint(level, pos)) return relayEndpoint(level, pos, face, cap, pushedInto);
         // The Create-tank path applies only to blocks that BEHAVE like Create tanks: one shared
         // side-agnostic handler over the multiblock inventory. A SIDE-SPECIFIC derivative (TFMG's
         // blast stove extends FluidTankBlockEntity but serves a different two-tank combined wrapper
@@ -342,8 +350,16 @@ public final class BoundaryColumn {
      * engine drains a receiving connector and fills a sending one on demand, and the real per-tick
      * volume is clamped later by the handler's own drain/fill (which enforces the mod's pairing gate).
      */
-    private static BoundaryColumn relayEndpoint(Level level, BlockPos pos, Direction face, IFluidHandler cap) {
+    private static BoundaryColumn relayEndpoint(Level level, BlockPos pos, Direction face, IFluidHandler cap,
+                                                boolean pushedInto) {
         double baseY = SableCompat.getWorldY(level, pos) - 0.5;
+        // A relay a running pump PUSHES into is a SINK, whatever it could give. A relay passes fluid
+        // through to wherever its far end is, so it usually CAN give too, and drain-priority then made
+        // it a full one-way source sitting on the pump's outlet: the push had nowhere to go and nothing
+        // moved (a Loconautics hose connector fed by a pump beneath it, issue #93). The pump decides
+        // the direction; with no pump pushing in, drain-priority stands (a docking connector fed by
+        // its pair on the other ship).
+        if (pushedInto) return bottomlessSink(pos, baseY).accessFace(face);
         FluidStack drainable = cap.drain(Integer.MAX_VALUE, FluidAction.SIMULATE);
         // The access face MUST ride onto the column: a relay can be side-specific (a block that produces a
         // fluid on ONE face — a coke oven's CO2 on top — while its null side exposes a different, empty tank).

@@ -559,6 +559,41 @@ public class RelayHandlerTests {
     }
 
     /**
+     * A relay a running pump PUSHES into is a sink, even when it could give (issue #93: a Loconautics
+     * hose connector fed by a pump beneath it). A hose passes fluid through to its far end, so it can
+     * usually give too, and drain-priority made it a full one-way source sitting on the pump's outlet —
+     * the push had nowhere to go and nothing moved. Here both tanks of the single-pump rig are declared
+     * relays (the code twin of the relay_endpoint tag) and the OUTLET one already holds water, which is
+     * exactly what made drain-priority call it a source. The supply side, which the pump PULLS from,
+     * keeps drain-priority and stays a source. Own batch: the role is global for the block.
+     */
+    @GameTest(template = "common/single_pump", templateNamespace = PipesNPhysics.ID, timeoutTicks = 200,
+            batch = "pushedRelay")
+    public static void pumpedRelayIsASinkEvenWhenItCouldGive(GameTestHelper helper) {
+        BlockPos source = new BlockPos(0, 1, 1);
+        BlockPos sink = new BlockPos(4, 1, 1);
+        Block tank = AllBlocks.FLUID_TANK.get();
+        FluidHandlerApi.setRole(tank, FluidHandlerRole.RELAY);
+        helper.runAfterDelay(5, () -> {
+            fill(helper, source, 8000);
+            fill(helper, sink, 2000);
+        });
+        helper.runAfterDelay(120, () -> {
+            try {
+                if (amount(helper, sink) <= 2000) {
+                    helper.fail("the pump pushed nothing into a relay that could also give (sink "
+                            + amount(helper, sink) + " mB) — it was modelled as a source on the pump's outlet"
+                            + dump(helper, new BlockPos(2, 1, 1)));
+                    return;
+                }
+                helper.succeed();
+            } finally {
+                FluidHandlerApi.clearRole(tank);
+            }
+        });
+    }
+
+    /**
      * An {@link EndpointApi} filter takes an endpoint out of the network for one fluid: the vetoed
      * tank must neither RECEIVE nor GIVE, so its contents stand exactly where they were while its
      * twin — which would otherwise equalize with it, as {@code tanksEqualizeAtEqualSurfaces} proves

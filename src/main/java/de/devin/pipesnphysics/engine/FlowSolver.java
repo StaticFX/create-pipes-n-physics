@@ -85,7 +85,7 @@ public final class FlowSolver {
         for (Node node : graph.nodes()) {
             BoundaryColumn resolved;
             if (node.isHandler()) {
-                resolved = BoundaryColumn.resolve(level, node);
+                resolved = mouths.handlerColumn(level, node);
                 if (resolved != null && resolved.isFiniteReservoir()) {
                     RelayDetector.observe(level, resolved.accessPos(),
                             resolved.contents().getFluid(), resolved.contentMb());

@@ -96,7 +96,7 @@ public final class PipeFlowExecutor {
         Map<BlockPos, Vessel> byIdentity = new LinkedHashMap<>();
         Map<Integer, Vessel> vessels = new HashMap<>();
         for (Node node : graph.nodes()) {
-            BoundaryColumn column = node.isHandler() ? BoundaryColumn.resolve(level, node)
+            BoundaryColumn column = node.isHandler() ? mouths.handlerColumn(level, node)
                     : node.isOpenEnd() ? mouths.column(level, node)
                     : null;
             if (column == null) continue;

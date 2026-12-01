@@ -1034,7 +1034,7 @@ public final class PipeGraphCommand {
      * mouth would draw in (empty for a plain spill outlet).
      */
     private static BoundaryColumn columnOf(ServerLevel level, MouthConditions mouths, Node n) {
-        if (n.isHandler()) return BoundaryColumn.resolve(level, n);
+        if (n.isHandler()) return mouths.handlerColumn(level, n);
         if (n.isOpenEnd()) return mouths.column(level, n);
         return null;
     }

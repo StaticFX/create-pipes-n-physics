@@ -30,14 +30,17 @@ import java.util.Set;
  */
 public final class MouthConditions {
     /** No network context — every mouth reads as unspilled and unpumped (diagnostics only). */
-    public static final MouthConditions NONE = new MouthConditions(false, Set.of());
+    public static final MouthConditions NONE = new MouthConditions(false, Set.of(), Set.of());
 
     private final boolean spilled;
     private final Set<BlockPos> pulled;
+    /** Handler nodes a running pump's OUTLET leads to, through runs and junctions. */
+    private final Set<Integer> pushed;
 
-    private MouthConditions(boolean spilled, Set<BlockPos> pulled) {
+    private MouthConditions(boolean spilled, Set<BlockPos> pulled, Set<Integer> pushed) {
         this.spilled = spilled;
         this.pulled = pulled;
+        this.pushed = pushed;
     }
 
     public static MouthConditions of(Level level, Graph graph) {
@@ -52,7 +55,44 @@ public final class MouthConditions {
                 break;
             }
         }
-        return new MouthConditions(spilled, anyMouth ? pulledMouths(level, graph) : Set.of());
+        return new MouthConditions(spilled, anyMouth ? pulledMouths(level, graph) : Set.of(),
+                pushedHandlers(level, graph));
+    }
+
+    /**
+     * A handler node's column with this network's pump conditions applied: a RELAY a running pump
+     * pushes into resolves as a sink (see BoundaryColumn.relayEndpoint). Every network-aware reader —
+     * the solve, the executor, the goggle probe, /pipegraph — resolves through here, so none can
+     * disagree about which way a relay faces.
+     */
+    public BoundaryColumn handlerColumn(Level level, Node handler) {
+        return BoundaryColumn.resolve(level, handler, pushed.contains(handler.index()));
+    }
+
+    /** Every handler a running pump's push flank leads to, walking runs and junctions (never through a pump or a handler). */
+    private static Set<Integer> pushedHandlers(Level level, Graph graph) {
+        Set<Integer> handlers = new HashSet<>();
+        Set<Integer> visited = new HashSet<>();
+        for (Node pump : graph.pumps()) {
+            BlockPos pushCell = pump.pushCell();
+            if (pushCell == null || !FlowSolver.isPumpRunning(level, pump)) continue;
+            for (Edge outlet : graph.edgesOf(pump.index())) {
+                if (!pushCell.equals(PipeGeometry.adjacentCell(graph, outlet, pump.index()))) continue;
+                Deque<Integer> pending = new ArrayDeque<>();
+                pending.add(outlet.other(pump.index()));
+                while (!pending.isEmpty()) {
+                    int index = pending.poll();
+                    if (!visited.add(index)) continue;
+                    Node node = graph.node(index);
+                    if (node.isHandler()) {
+                        handlers.add(index);
+                    } else if (!node.isPump() && !node.isOpenEnd()) {
+                        for (Edge edge : graph.edgesOf(index)) pending.add(edge.other(index));
+                    }
+                }
+            }
+        }
+        return handlers;
     }
 
     /** The column behind one OPEN_END node under this tick's conditions. */
