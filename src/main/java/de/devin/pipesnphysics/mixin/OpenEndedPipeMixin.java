@@ -6,6 +6,7 @@ import com.simibubi.create.foundation.fluid.FluidHelper;
 import com.simibubi.create.foundation.mixin.accessor.FlowingFluidAccessor;
 import com.simibubi.create.infrastructure.config.AllConfigs;
 import de.devin.pipesnphysics.PipesNPhysicsConfig;
+import de.devin.pipesnphysics.api.IntakeApi;
 import de.devin.pipesnphysics.compat.SableCompat;
 import net.minecraft.core.BlockPos;
 import net.minecraft.sounds.SoundEvents;
@@ -148,9 +149,15 @@ public class OpenEndedPipeMixin {
         cir.setReturnValue(true);
     }
 
+    /** The block Create's own drain is about to read, captured before it changes (see {@link #pipesnphysics$decorateCreateDrain}). */
+    @Unique
+    private BlockState pipesnphysics$stateBeforeDrain;
+
     @Inject(method = "removeFluidFromSpace", at = @At("HEAD"), cancellable = true)
     private void pipesnphysics$removeFluidFromWorld(boolean simulate,
                                                     CallbackInfoReturnable<FluidStack> cir) {
+        pipesnphysics$stateBeforeDrain = world != null && outputPos != null && world.isLoaded(outputPos)
+                ? world.getBlockState(outputPos) : null;
         if (world == null || outputPos == null) return;
         BlockPos worldBlockPos = pipesnphysics$getWorldOutputPos(); // null off a sub-level
 
@@ -201,6 +208,14 @@ public class OpenEndedPipeMixin {
     private FluidStack pipesnphysics$drainSourceAt(BlockPos pos, boolean simulate) {
         if (!world.isLoaded(pos)) return FluidStack.EMPTY;
         BlockState state = world.getBlockState(pos);
+        // Decorated against the state BEFORE the drain, exactly as the probe was (IntakeApi), so a
+        // mod's component survives this path too — Create's own method, where such a mod hooks
+        // in, never runs for a mouth we drain ourselves.
+        return IntakeApi.decorate(world, pos, state, pipesnphysics$drainUndecorated(pos, state, simulate));
+    }
+
+    @Unique
+    private FluidStack pipesnphysics$drainUndecorated(BlockPos pos, BlockState state, boolean simulate) {
         FluidStack drainable = VanillaFluidTargets.drainBlock(world, pos, state, simulate);
         if (!drainable.isEmpty()) return drainable;
         FluidState fluidState = state.getFluidState();
@@ -220,6 +235,21 @@ public class OpenEndedPipeMixin {
                 && flowing.create$getNewLiquid(world, pos, drainedState).equals(fluidState);
         if (!regenerates) world.setBlock(pos, drainedState, Block.UPDATE_ALL);
         return stack;
+    }
+
+    /**
+     * When Create's own drain runs (a main-level mouth), what it returns passes through the
+     * {@link IntakeApi} decorators too, against the block as it stood before the drain — the same
+     * call the engine's intake probe makes, so probe and drain keep matching whichever path drew the
+     * fluid. A drain this mixin answered itself was decorated in {@link #pipesnphysics$drainSourceAt}
+     * and returned from HEAD, so it never reaches here twice.
+     */
+    @Inject(method = "removeFluidFromSpace", at = @At("RETURN"), cancellable = true)
+    private void pipesnphysics$decorateCreateDrain(boolean simulate, CallbackInfoReturnable<FluidStack> cir) {
+        BlockState before = pipesnphysics$stateBeforeDrain;
+        pipesnphysics$stateBeforeDrain = null;
+        if (before == null || world == null) return;
+        cir.setReturnValue(IntakeApi.decorate(world, outputPos, before, cir.getReturnValue()));
     }
 
     /**

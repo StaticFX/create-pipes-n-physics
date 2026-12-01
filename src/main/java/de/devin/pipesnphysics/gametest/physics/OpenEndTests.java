@@ -80,6 +80,10 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import de.devin.pipesnphysics.PipesNPhysics;
+import net.minecraft.network.chat.Component;
+import net.minecraft.core.component.DataComponents;
+import de.devin.pipesnphysics.api.IntakeDecorator;
+import de.devin.pipesnphysics.api.IntakeApi;
 import de.devin.pipesnphysics.TestSideHandlers;
 import static de.devin.pipesnphysics.gametest.GameTestSupport.*;
 
@@ -299,6 +303,49 @@ public class OpenEndTests {
      * via Create's manageSource side effect, leaving the tank dry ("shows a flow but moves
      * no fluid"). This asserts the creative tank at the run's end actually fills with water.
      */
+    /**
+     * Issue #90: another mod decorates what an open mouth draws (Thirst Was Taken grades water with a
+     * data component). A decorator registered through {@code IntakeApi} must shape the fluid that
+     * really arrives — and the mouth must still move it at all, which is the half that broke: the
+     * engine's intake probe was a bare stack while the drain returned a decorated one, the two never
+     * matched, and the mouth moved nothing. Own batch: the registration is global.
+     */
+    @GameTest(template = "openend/suck_from_cauldron", templateNamespace = PipesNPhysics.ID, timeoutTicks = 400,
+            batch = "intakeDecorator")
+    public static void intakeDecoratorShapesWhatAMouthDraws(GameTestHelper helper) {
+        BlockPos cauldron = new BlockPos(0, 3, 0);
+        BlockPos tank = new BlockPos(2, 1, 0);
+        Component grade = Component.literal("graded");
+        IntakeDecorator decorator = (level, source, state, drawn) -> {
+            if (!drawn.getFluid().isSame(Fluids.WATER)) return drawn;
+            FluidStack graded = drawn.copy();
+            graded.set(DataComponents.CUSTOM_NAME, grade);
+            return graded;
+        };
+        IntakeApi.registerDecorator(decorator);
+        helper.setBlock(tank, AllBlocks.FLUID_TANK.get().defaultBlockState());
+        helper.runAfterDelay(5, () -> helper.setBlock(cauldron,
+                Blocks.WATER_CAULDRON.defaultBlockState().setValue(LayeredCauldronBlock.LEVEL, 3)));
+        helper.runAfterDelay(380, () -> {
+            try {
+                IFluidHandler sink = helper.getLevel().getCapability(
+                        Capabilities.FluidHandler.BLOCK, helper.absolutePos(tank), null);
+                FluidStack held = sink == null ? FluidStack.EMPTY : sink.getFluidInTank(0);
+                if (held.isEmpty()) {
+                    helper.fail("the decorated intake moved nothing — the probe and the drain disagree");
+                    return;
+                }
+                if (!grade.equals(held.get(DataComponents.CUSTOM_NAME))) {
+                    helper.fail("the water arrived without the decorator's component: " + held);
+                    return;
+                }
+                helper.succeed();
+            } finally {
+                IntakeApi.removeDecorator(decorator);
+            }
+        });
+    }
+
     @GameTest(template = "openend/suck_from_cauldron", templateNamespace = PipesNPhysics.ID, timeoutTicks = 400)
     public static void cauldronIntakeActuallyFillsTheTank(GameTestHelper helper) {
         BlockPos cauldron = new BlockPos(0, 3, 0);

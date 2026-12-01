@@ -7,6 +7,7 @@ import com.simibubi.create.content.fluids.pipes.VanillaFluidTargets;
 import com.simibubi.create.content.fluids.tank.FluidTankBlockEntity;
 import com.simibubi.create.foundation.mixin.accessor.FlowingFluidAccessor;
 import de.devin.pipesnphysics.PipesNPhysicsConfig;
+import de.devin.pipesnphysics.api.IntakeApi;
 import de.devin.pipesnphysics.compat.SableCompat;
 import de.devin.pipesnphysics.engine.graph.Node;
 import de.devin.pipesnphysics.engine.motion.CentrifugeField;
@@ -465,6 +466,13 @@ public final class BoundaryColumn {
     private static FluidStack drinkableSource(Level level, BlockPos pos, boolean networkSpilled,
                                               boolean verticalMouth) {
         BlockState state = level.getBlockState(pos);
+        // What the drain will actually return, decorations included (IntakeApi) — the drain side
+        // (OpenEndedPipeMixin) decorates the same way, so the probe and the drain match.
+        return IntakeApi.decorate(level, pos, state, undecoratedSource(level, pos, state, networkSpilled, verticalMouth));
+    }
+
+    private static FluidStack undecoratedSource(Level level, BlockPos pos, BlockState state,
+                                                boolean networkSpilled, boolean verticalMouth) {
         FluidStack drainable = VanillaFluidTargets.drainBlock(level, pos, state, true);
         if (!drainable.isEmpty()) return drainable;
         if (!verticalMouth) return FluidStack.EMPTY;
