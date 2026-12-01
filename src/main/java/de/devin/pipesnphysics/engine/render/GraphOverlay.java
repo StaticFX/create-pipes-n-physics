@@ -1,5 +1,6 @@
 package de.devin.pipesnphysics.engine.render;
 
+import de.devin.pipesnphysics.guard.FeatureGuard;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
@@ -107,6 +108,10 @@ public final class GraphOverlay {
 
     @SubscribeEvent
     public static void onRenderLevel(RenderLevelStageEvent event) {
+        FeatureGuard.run("/pipegraph overlay", () -> renderLevel(event));
+    }
+
+    private static void renderLevel(RenderLevelStageEvent event) {
         if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) return;
         if (ACTIVE.isEmpty()) return;
 

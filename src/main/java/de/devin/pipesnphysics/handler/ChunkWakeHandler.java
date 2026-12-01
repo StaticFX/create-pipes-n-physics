@@ -1,5 +1,6 @@
 package de.devin.pipesnphysics.handler;
 
+import de.devin.pipesnphysics.guard.FeatureGuard;
 import com.simibubi.create.content.fluids.FluidPropagator;
 import de.devin.pipesnphysics.PipesNPhysics;
 import de.devin.pipesnphysics.PipesNPhysicsConfig;
@@ -28,6 +29,10 @@ public final class ChunkWakeHandler {
 
     @SubscribeEvent
     public static void onChunkLoad(ChunkEvent.Load event) {
+        FeatureGuard.attempt("network wake on chunk load", () -> handleChunkLoad(event));
+    }
+
+    private static void handleChunkLoad(ChunkEvent.Load event) {
         if (!(event.getLevel() instanceof ServerLevel level)) return;
         if (!PipesNPhysicsConfig.ENABLE_ENGINE.get()) return;
         for (BlockPos pos : event.getChunk().getBlockEntitiesPos()) {
@@ -37,6 +42,10 @@ public final class ChunkWakeHandler {
 
     @SubscribeEvent
     public static void onChunkUnload(ChunkEvent.Unload event) {
+        FeatureGuard.attempt("network cache eviction on chunk unload", () -> handleChunkUnload(event));
+    }
+
+    private static void handleChunkUnload(ChunkEvent.Unload event) {
         if (!(event.getLevel() instanceof ServerLevel level)) return;
         GraphCache.invalidateChunk(level, event.getChunk().getPos());
     }

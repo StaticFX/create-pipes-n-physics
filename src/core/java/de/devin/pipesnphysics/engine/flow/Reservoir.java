@@ -1,13 +1,6 @@
 package de.devin.pipesnphysics.engine.flow;
 
-import de.devin.pipesnphysics.api.EndpointApi;
-import de.devin.pipesnphysics.engine.boundary.BoundaryColumn;
-import de.devin.pipesnphysics.engine.boundary.OpenEndPipes;
-import de.devin.pipesnphysics.engine.boundary.RelayDetector;
-import net.minecraft.world.level.Level;
-import net.neoforged.neoforge.fluids.FluidStack;
-import net.neoforged.neoforge.fluids.capability.IFluidHandler;
-import net.neoforged.neoforge.fluids.capability.IFluidHandler.FluidAction;
+import de.devin.pipesnphysics.engine.core.Parcel;
 
 /**
  * One fluid endpoint for one executed tick: a tank/basin/machine, an open pipe mouth, or a hose
@@ -24,15 +17,19 @@ public final class Reservoir {
     /** The last few mB may leave in one go, so columns drain to genuinely empty (shared dregs rule). */
     static final int DREGS_MB = 4;
 
-    private final Level level;
-    private final BoundaryColumn column;
+    private final Vessel column;
     private int giveRemaining;
     private int takeRemaining;
+    /**
+     * mB moved in (+) and out (−) of this vessel so far this tick. Its surfaces are read at this
+     * offset, so the settle and the brigade see the level each exchange leaves (Gauss-Seidel), not
+     * the tick's frozen start — the stale reading was a period-2 limit cycle on small vessels.
+     */
+    private int netMb;
     private double drawLipCapMb = Double.MAX_VALUE;
     private double drawLipY = Double.NEGATIVE_INFINITY;
 
-    Reservoir(Level level, BoundaryColumn column, int maxFlowPerEndpoint) {
-        this.level = level;
+    Reservoir(Vessel column, int maxFlowPerEndpoint) {
         this.column = column;
         this.giveRemaining = maxFlowPerEndpoint;
         this.takeRemaining = maxFlowPerEndpoint;
@@ -44,27 +41,25 @@ public final class Reservoir {
      * yield (Create's drain would return the REQUESTED amount even when the body holds less —
      * fluid from nothing) and only its own fluid (a foreign-fluid probe corrupts the mouth buffer).
      */
-    int drain(FluidStack fluid, int amount) {
+    int drain(Parcel fluid, int amount) {
         if (column.isBottomlessSink() || vetoed(fluid)) return 0;
         if (column.isOpenEnd()) {
-            if (!FluidStack.isSameFluidSameComponents(column.contents(), fluid)) return 0;
+            if (!Parcel.same(column.contents(), fluid)) return 0;
             amount = Math.min(amount, column.contentMb());
         }
         int budget = (int) Math.min(amount, Math.min(giveRemaining, drawLipCapMb));
         if (budget <= 0) return 0;
-        IFluidHandler handler = column.handler(level);
-        if (handler == null) return 0;
-        FluidStack probed = BoundaryColumn.drainMatching(handler,
-                fluid.copyWithAmount(budget), FluidAction.SIMULATE);
-        int drainable = Math.min(budget, probed.getAmount());
+        if (!column.present()) return 0;
+        Parcel probed = column.drain(fluid.withAmount(budget), true);
+        int drainable = Math.min(budget, probed.amount());
         if (drainable <= 0) return 0;
-        FluidStack moved = BoundaryColumn.drainMatching(handler,
-                fluid.copyWithAmount(drainable), FluidAction.EXECUTE);
+        Parcel moved = column.drain(fluid.withAmount(drainable), false);
         if (moved.isEmpty()) return 0;
-        giveRemaining -= moved.getAmount();
-        drawLipCapMb -= moved.getAmount(); // the lip cap is per TICK, however many draws share it
-        if (!level.isClientSide()) RelayDetector.recordApplied(column.accessPos(), -moved.getAmount());
-        return moved.getAmount();
+        giveRemaining -= moved.amount();
+        netMb -= moved.amount();
+        drawLipCapMb -= moved.amount(); // the lip cap is per TICK, however many draws share it
+        column.recordMoved(-moved.amount());
+        return moved.amount();
     }
 
     /**
@@ -72,24 +67,20 @@ public final class Reservoir {
      * accepted. A one-way SOURCE takes nothing. A delivery into an open end is a spill (latches
      * the anti-reclaim cooldown); one into a hose pulley pins it as a one-way output sink.
      */
-    int fill(FluidStack fluid, int amount) {
+    int fill(Parcel fluid, int amount) {
         if (column.isInfiniteSource() || vetoed(fluid)) return 0;
         amount = Math.min(amount, takeRemaining);
         if (amount <= 0) return 0;
-        IFluidHandler handler = column.handler(level);
-        if (handler == null) return 0;
-        int accept = handler.fill(fluid.copyWithAmount(amount), FluidAction.SIMULATE);
+        if (!column.present()) return 0;
+        int accept = column.fill(fluid.withAmount(amount), true);
         int want = Math.min(amount, accept);
         if (want <= 0) return 0;
-        int filled = handler.fill(fluid.copyWithAmount(want), FluidAction.EXECUTE);
+        int filled = column.fill(fluid.withAmount(want), false);
         if (filled <= 0) return 0;
         takeRemaining -= filled;
-        if (!level.isClientSide()) RelayDetector.recordApplied(column.accessPos(), filled);
-        if (column.isOpenEnd()) {
-            OpenEndPipes.markSpilled(level, column.accessPos());
-        } else if (column.isHosePulley()) {
-            OpenEndPipes.markPulleyOutput(level, column.accessPos());
-        }
+        netMb += filled;
+        column.recordMoved(filled);
+        column.delivered();
         return filled;
     }
 
@@ -103,27 +94,24 @@ public final class Reservoir {
      * parked the lip-cap dribble in the head cell forever while the sink starved (the
      * "flows shortly, stops" limit cycle at the lip equilibrium).
      */
-    int probeSupply(FluidStack fluid, int amount) {
+    int probeSupply(Parcel fluid, int amount) {
         if (vetoed(fluid)) return 0;
         if (column.isInfiniteSource()) return amount;
         if (column.isBottomlessSink()) return 0;
-        IFluidHandler handler = column.handler(level);
-        if (handler == null) return 0;
-        int supply = BoundaryColumn.drainMatching(handler,
-                fluid.copyWithAmount(amount), FluidAction.SIMULATE).getAmount();
+        if (!column.present()) return 0;
+        int supply = column.drain(fluid.withAmount(amount), true).amount();
         if (drawLipY == Double.NEGATIVE_INFINITY) return supply;
         int aboveLip = (int) Math.max(0, column.capacitance() * (drawHead() - drawLipY));
         return Math.min(supply, aboveLip);
     }
 
     /** How much the sink side would still accept this tick (probe, no fluid moves). */
-    int probeFill(FluidStack fluid, int amount) {
+    int probeFill(Parcel fluid, int amount) {
         if (column.isInfiniteSource() || vetoed(fluid)) return 0; // kept in step with fill
         amount = Math.min(amount, takeRemaining);
         if (amount <= 0) return 0;
-        IFluidHandler handler = column.handler(level);
-        if (handler == null) return 0;
-        return Math.min(amount, handler.fill(fluid.copyWithAmount(amount), FluidAction.SIMULATE));
+        if (!column.present()) return 0;
+        return Math.min(amount, column.fill(fluid.withAmount(amount), true));
     }
 
     /**
@@ -133,13 +121,13 @@ public final class Reservoir {
      * the relay detector is told, or the refund would read as a spontaneous gain and demote an
      * innocent block to a relay endpoint.
      */
-    int refund(FluidStack fluid, int amount) {
-        IFluidHandler handler = column.handler(level);
-        if (handler == null) return 0;
-        int filled = handler.fill(fluid.copyWithAmount(amount), FluidAction.EXECUTE);
+    int refund(Parcel fluid, int amount) {
+        if (!column.present()) return 0;
+        int filled = column.fill(fluid.withAmount(amount), false);
         if (filled > 0) {
             giveRemaining += filled;
-            if (!level.isClientSide()) RelayDetector.recordApplied(column.accessPos(), filled);
+            netMb += filled;
+            column.recordMoved(filled);
         }
         return filled;
     }
@@ -152,8 +140,8 @@ public final class Reservoir {
      * the same lesson as the one-way columns and the pipe gates. A refund is exempt on purpose:
      * it puts back fluid that never really left.
      */
-    private boolean vetoed(FluidStack fluid) {
-        return !EndpointApi.allows(level, column.identity(), fluid);
+    private boolean vetoed(Parcel fluid) {
+        return !column.allows(fluid);
     }
 
     /**
@@ -178,7 +166,7 @@ public final class Reservoir {
      * VISIBLE fluid rather than the full-block {@code baseY + fill} the solver equalizes.
      */
     double surface() {
-        return column.renderedSurface();
+        return column.renderedSurface(netMb);
     }
 
     /**
@@ -187,7 +175,7 @@ public final class Reservoir {
      * and the pump's draw wall ask it: what a basin may GIVE is not where its fluid stands.
      */
     double drawSurface() {
-        return column.drawSurface();
+        return column.drawSurface(netMb);
     }
 
     /**
@@ -197,12 +185,12 @@ public final class Reservoir {
      * the volume that may actually leave in either frame.
      */
     private double drawHead() {
-        return column.drawHead(SettlingRun.lighterThanAir(column.contents()));
+        return column.drawHead(column.contents().lighterThanAir(), netMb);
     }
 
     /** The GAS interface elevation — where a lighter-than-air content ends, hanging from the top. */
     double gasSurface() {
-        return column.gasSurface();
+        return column.gasSurface(netMb);
     }
 
     /** A real finite tank/basin (equalized, lip-gated), as opposed to an open mouth or pulley. */
@@ -226,7 +214,7 @@ public final class Reservoir {
     }
 
     /** The column's representative contents — the fluid a settle step asks it for. */
-    FluidStack contents() {
+    Parcel contents() {
         return column.contents();
     }
 
@@ -248,11 +236,10 @@ public final class Reservoir {
      * live handler, so an endpoint whose per-tick take budget is already spent still answers for
      * what it physically IS rather than for what is left of this tick.
      */
-    boolean takesNothing(FluidStack fluid) {
+    boolean takesNothing(Parcel fluid) {
         if (fluid.isEmpty()) return false;
         if (column.isInfiniteSource() || vetoed(fluid)) return true;
-        IFluidHandler handler = column.handler(level);
-        return handler != null && handler.fill(fluid.copyWithAmount(1), FluidAction.SIMULATE) <= 0;
+        return column.present() && column.fill(fluid.withAmount(1), true) <= 0;
     }
 
     /**
@@ -272,14 +259,10 @@ public final class Reservoir {
      * mixing"). Whether a vessel gives a fluid back is a question about its PORTS; whether it can
      * be in contact with it is a question about what it holds.
      */
-    boolean rejects(FluidStack fluid) {
+    boolean rejects(Parcel fluid) {
         if (fluid.isEmpty()) return false;
-        IFluidHandler handler = column.handler(level);
-        if (handler == null) return false; // can't tell → never break a pipe on a hunch
-        if (handler.fill(fluid.copyWithAmount(1), FluidAction.SIMULATE) > 0) return false;
-        for (int tank = 0; tank < handler.getTanks(); tank++) {
-            if (FluidStack.isSameFluidSameComponents(handler.getFluidInTank(tank), fluid)) return false;
-        }
-        return true;
+        if (!column.present()) return false; // can't tell → never break a pipe on a hunch
+        if (column.fill(fluid.withAmount(1), true) > 0) return false;
+        return !column.holds(fluid.kind());
     }
 }

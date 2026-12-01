@@ -1,5 +1,6 @@
 package de.devin.pipesnphysics.gametest.display;
 
+import de.devin.pipesnphysics.engine.flow.SettleNote;
 import com.simibubi.create.AllBlocks;
 import com.simibubi.create.content.fluids.FluidPropagator;
 import com.simibubi.create.content.fluids.FluidTransportBehaviour;
@@ -117,7 +118,8 @@ public class RenderingTests {
      * (Threshold matches {@link #tanksEqualizeAtEqualSurfaces}: travel time delays the
      * start of delivery, so check "mostly settled with the pipe full" rather than dead level.)
      */
-    @GameTest(template = "common/simple_fluid_leveling", templateNamespace = PipesNPhysics.ID, timeoutTicks = 800)
+    // 1600 ticks: tanks headed at their cavity surface equalize more slowly (2026-12-01).
+    @GameTest(template = "common/simple_fluid_leveling", templateNamespace = PipesNPhysics.ID, timeoutTicks = 1600)
     public static void restingFullPipesStillRenderFluid(GameTestHelper helper) {
         BlockPos left = new BlockPos(0, 3, 0);
         BlockPos right = new BlockPos(2, 3, 0);
@@ -411,7 +413,7 @@ public class RenderingTests {
             reasons.put(edgeIndex, Solution.Reason.SINK_FULL);
         }
         return new Solution(flows, List.of(), List.of(), new int[graph.edges().size()],
-                new Solution.SettleNote[graph.edges().size()],
+                new SettleNote[graph.edges().size()],
                 Map.of(), Map.of(), Map.of(), Set.of(), Map.of(), Map.of(),
                 Set.of(), stalled, noHeadEdges, Set.of(), reasons, Map.of(), true);
     }

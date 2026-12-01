@@ -1,5 +1,6 @@
 package de.devin.pipesnphysics.handler;
 
+import de.devin.pipesnphysics.guard.FeatureGuard;
 import com.simibubi.create.content.fluids.FluidPropagator;
 import com.simibubi.create.content.fluids.tank.FluidTankBlockEntity;
 import com.simibubi.create.infrastructure.config.AllConfigs;
@@ -50,6 +51,10 @@ public final class NetworkEditHandler {
 
     @SubscribeEvent
     public static void onBreak(BlockEvent.BreakEvent event) {
+        FeatureGuard.attempt("network wake on block break", () -> handleBreak(event));
+    }
+
+    private static void handleBreak(BlockEvent.BreakEvent event) {
         if (event.getLevel() instanceof Level level && !level.isClientSide()) {
             // Prune any open-end mouth whose pipe this was, so its buffer is not leaked and a rebuilt
             // mouth starts clean (a no-op for a non-mouth break).
@@ -72,12 +77,17 @@ public final class NetworkEditHandler {
      */
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void onBreakSpill(BlockEvent.BreakEvent event) {
+        FeatureGuard.attempt("broken pipe spill", () -> handleBreakSpill(event));
+    }
+
+    private static void handleBreakSpill(BlockEvent.BreakEvent event) {
         if (!(event.getLevel() instanceof ServerLevel level)) return;
         PipeStore.Store store = PipeStore.at(level, event.getPos());
         if (store == null || store.amount() <= 0) return;
         BlockPos pos = event.getPos().immutable();
         FluidStack content = store.fluid().copy();
-        level.getServer().execute(() -> spillBrokenPipe(level, pos, content));
+        level.getServer().execute(() -> FeatureGuard.attempt("broken pipe spill",
+                () -> spillBrokenPipe(level, pos, content)));
     }
 
     /** Exposed for the GameTest — the BreakEvent that normally schedules this is player-only. */
@@ -137,6 +147,10 @@ public final class NetworkEditHandler {
 
     @SubscribeEvent
     public static void onPlace(BlockEvent.EntityPlaceEvent event) {
+        FeatureGuard.attempt("network wake on block place", () -> handlePlace(event));
+    }
+
+    private static void handlePlace(BlockEvent.EntityPlaceEvent event) {
         if (event.getLevel() instanceof Level level) wakeAround(level, event.getPos());
     }
 

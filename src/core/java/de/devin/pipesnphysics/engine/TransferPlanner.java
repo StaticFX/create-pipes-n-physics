@@ -1,15 +1,11 @@
 package de.devin.pipesnphysics.engine;
 
-import de.devin.pipesnphysics.PipesNPhysicsConfig;
-import de.devin.pipesnphysics.engine.boundary.BoundaryColumn;
+import de.devin.pipesnphysics.engine.core.Cell;
+import de.devin.pipesnphysics.engine.core.Parcel;
+import de.devin.pipesnphysics.engine.flow.Vessel;
 import de.devin.pipesnphysics.engine.solve.Apportion;
-import de.devin.pipesnphysics.engine.solve.NetworkSolver.BranchSpec;
 import de.devin.pipesnphysics.engine.solve.NetworkSolver;
-import net.minecraft.core.BlockPos;
-import net.minecraft.world.level.Level;
-import net.neoforged.neoforge.fluids.FluidStack;
-import net.neoforged.neoforge.fluids.capability.IFluidHandler;
-import net.neoforged.neoforge.fluids.capability.IFluidHandler.FluidAction;
+import de.devin.pipesnphysics.engine.solve.NetworkSolver.BranchSpec;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -28,14 +24,14 @@ final class TransferPlanner {
     private static final double LIP_DRAIN_RATE = 0.5;
     private static final double LIP_DREGS_MB = 4;
 
-    private final Level level;
-    private final FluidStack sample;
+    private final Parcel sample;
     private final boolean gas;
     private final List<BranchSpec> branches;
     private final List<FluidPass.BranchMeta> meta;
     private final NetworkSolver.Result result;
     private final int[] island;
-    private final Set<BlockPos> claimedEmpties;
+    private final int maxFlowPerEndpoint;
+    private final Set<Vessel> claimedEmpties;
 
     /**
      * What a pass actually scheduled, and whether either side had anything to offer.
@@ -45,14 +41,14 @@ final class TransferPlanner {
     record TransferPlan(int plannedMb, boolean hadSource, boolean hadSink) {}
 
     /** A column's clamped offer for this tick — how much it gives or takes, and the hydraulic island it belongs to. */
-    private record Endpoint(BoundaryColumn column, int amountMb, int island) {}
+    private record Endpoint(Vessel column, int amountMb, int island) {}
 
-    TransferPlanner(Level level, FluidStack sample, boolean gas, List<BranchSpec> branches,
+    TransferPlanner(Parcel sample, boolean gas, int maxFlowPerEndpoint, List<BranchSpec> branches,
                     List<FluidPass.BranchMeta> meta, NetworkSolver.Result result, int[] island,
-                    Set<BlockPos> claimedEmpties) {
-        this.level = level;
+                    Set<Vessel> claimedEmpties) {
         this.sample = sample;
         this.gas = gas;
+        this.maxFlowPerEndpoint = maxFlowPerEndpoint;
         this.branches = branches;
         this.meta = meta;
         this.result = result;
@@ -68,7 +64,7 @@ final class TransferPlanner {
      * below would spill one half's clamped-sink surplus into a sink on the OTHER side of the
      * barrier, teleporting fluid across it.
      */
-    TransferPlan plan(List<BoundaryColumn> participants, Map<BoundaryColumn, Integer> columnIndex,
+    TransferPlan plan(List<Vessel> participants, Map<Vessel, Integer> columnIndex,
                       List<Solution.Transfer> transfers) {
         List<Endpoint> sources = new ArrayList<>();
         List<Endpoint> sinks = new ArrayList<>();
@@ -89,11 +85,11 @@ final class TransferPlanner {
     }
 
     /** Each participant's solved net inflow, clamped to what it can really give or take this tick. */
-    private void collectEndpoints(List<BoundaryColumn> participants,
-                                  Map<BoundaryColumn, Integer> columnIndex,
+    private void collectEndpoints(List<Vessel> participants,
+                                  Map<Vessel, Integer> columnIndex,
                                   List<Endpoint> sources, List<Endpoint> sinks) {
-        int maxFlow = PipesNPhysicsConfig.MAX_FLOW_PER_ENDPOINT.get();
-        for (BoundaryColumn column : participants) {
+        int maxFlow = maxFlowPerEndpoint;
+        for (Vessel column : participants) {
             int node = columnIndex.get(column);
             double delta = result.netInflow()[node];
             if (delta < 0) {
@@ -135,15 +131,15 @@ final class TransferPlanner {
         int planned = 0;
         int j = 0;
         for (int i = 0; i < giving.size(); i++) {
-            BoundaryColumn source = giving.get(i).column();
+            Vessel source = giving.get(i).column();
             while (sourceShare[i] > 0 && j < taking.size()) {
                 if (sinkShare[j] <= 0) { j++; continue; }
-                BoundaryColumn sink = taking.get(j).column();
+                Vessel sink = taking.get(j).column();
                 int amount = Math.min(sourceShare[i], sinkShare[j]);
                 transfers.add(new Solution.Transfer(
                         source.accessPos(), source.accessFace(),
-                        sink.accessPos(), sink.accessFace(), sample.copyWithAmount(amount)));
-                if (sink.isEmpty()) claimedEmpties.add(sink.identity());
+                        sink.accessPos(), sink.accessFace(), sample.withAmount(amount)));
+                if (sink.isEmpty()) claimedEmpties.add(sink);
                 sourceShare[i] -= amount;
                 sinkShare[j] -= amount;
                 planned += amount;
@@ -179,27 +175,19 @@ final class TransferPlanner {
     }
 
     /** What the handler will really give up this tick, probed without mutating it. */
-    private int probeDrainable(BoundaryColumn column, int amount) {
-        IFluidHandler cap = column.handler(level);
-        // Open ends are never probed through Create's handler (see participates): an intake mouth
-        // yields its own precomputed per-tick amount, a receive-only outlet gives nothing.
+    private int probeDrainable(Vessel column, int amount) {
         if (column.isOpenEnd()) {
             return column.isInfiniteSource() ? Math.min(amount, column.contentMb()) : 0;
         }
-        return cap == null ? 0
-                : BoundaryColumn.drainMatching(cap, sample.copyWithAmount(amount), FluidAction.SIMULATE).getAmount();
+        return column.present() ? column.drain(sample.withAmount(amount), true).amount() : 0;
     }
 
     /** What the handler will really accept this tick, probed without mutating it. */
-    private int probeFillable(BoundaryColumn column, int amount) {
-        IFluidHandler cap = column.handler(level);
-        // Open ends are never probed through Create's handler (see participates): an intake mouth
-        // takes nothing, a receive-only outlet always accepts the spill (accumulation is at apply).
+    private int probeFillable(Vessel column, int amount) {
         if (column.isOpenEnd()) {
             return column.isInfiniteSource() ? 0 : amount;
         }
-        return cap == null ? 0
-                : cap.fill(sample.copyWithAmount(amount), FluidAction.SIMULATE);
+        return column.present() ? column.fill(sample.withAmount(amount), true) : 0;
     }
 
     /**
@@ -211,13 +199,13 @@ final class TransferPlanner {
      * the lip may leave in one go so tanks drain to genuinely empty instead of
      * keeping an asymptotic puddle.
      */
-    private double lipDrainCap(BoundaryColumn column, int solverIdx) {
+    private double lipDrainCap(Vessel column, int solverIdx) {
         if (column.isOpenEnd() || column.isInfiniteSource()) return Double.MAX_VALUE;
 
         double minLip = Double.NaN;
         for (int b = 0; b < branches.size(); b++) {
             double flow = result.flows()[b];
-            if (Math.abs(flow) <= FlowSolver.FLOW_TOLERANCE) continue;
+            if (Math.abs(flow) <= FluidSolve.FLOW_TOLERANCE) continue;
 
             FluidPass.BranchMeta branchMeta = meta.get(b);
             double lip = Double.NaN;
@@ -236,13 +224,13 @@ final class TransferPlanner {
         // cap must share one surface or an open gate meets a zero cap and the line stalls. Read
         // in the pass's own frame, so a buoyant column settles at its opening rather than
         // emptying past it in one tick and being walled the next.
-        double surface = column.drawHead(gas);
+        double surface = column.drawHead(gas, 0);
         double aboveLipMb = column.capacitance() * (surface - minLip);
         if (aboveLipMb <= 0) return 0;
         return Math.max(Math.min(aboveLipMb, LIP_DREGS_MB), LIP_DRAIN_RATE * aboveLipMb);
     }
 
-    private static boolean columnMatches(BoundaryColumn a, BoundaryColumn b) {
-        return a.identity().equals(b.identity());
+    private static boolean columnMatches(Vessel a, Vessel b) {
+        return a == b;
     }
 }

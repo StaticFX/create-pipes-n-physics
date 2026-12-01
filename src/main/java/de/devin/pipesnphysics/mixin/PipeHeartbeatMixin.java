@@ -2,11 +2,14 @@ package de.devin.pipesnphysics.mixin;
 
 import com.simibubi.create.content.fluids.FluidTransportBehaviour;
 import com.simibubi.create.content.fluids.PipeConnection;
+import com.simibubi.create.content.fluids.pump.PumpBlockEntity;
 import com.simibubi.create.foundation.blockEntity.SmartBlockEntity;
 import de.devin.pipesnphysics.PipesNPhysicsConfig;
 import de.devin.pipesnphysics.client.render.OpenEndParticles;
 import de.devin.pipesnphysics.engine.EngineTickHandler;
+import de.devin.pipesnphysics.engine.pump.EndpointPressure;
 import de.devin.pipesnphysics.engine.pump.Pumps;
+import de.devin.pipesnphysics.guard.FeatureGuard;
 import net.createmod.catnip.data.Couple;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
@@ -45,6 +48,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  */
 @Mixin(value = SmartBlockEntity.class, remap = false)
 public abstract class PipeHeartbeatMixin {
+    @Unique
+    private static final String PARTICLES = "open-end pour particles";
+    @Unique
+    private static final String PRESSURE = "pipe pressure publishing";
+
     @Inject(method = "tick", at = @At("HEAD"))
     private void pipesnphysics$heartbeat(CallbackInfo ci) {
         if (!PipesNPhysicsConfig.ENABLE_ENGINE.get()) return;
@@ -55,18 +63,31 @@ public abstract class PipeHeartbeatMixin {
         Level level = self.getLevel();
         if (level == null) return;
         if (level.isClientSide()) {
-            OpenEndParticles.spawnAt(level, pipe);
+            if (FeatureGuard.tripped(PARTICLES)) return;
+            try {
+                OpenEndParticles.spawnAt(level, pipe);
+            } catch (RuntimeException | LinkageError failure) {
+                FeatureGuard.trip(PARTICLES, failure);
+            }
             return;
         }
+        // The mark itself cannot fail; everything riding along with it is guarded so a failure there
+        // costs that one feature, never the heartbeat every network's liveness hangs on.
         EngineTickHandler.markDirty(level, self.getBlockPos());
-        pipesnphysics$clearForeignPressure(level, self, pipe);
+        if (FeatureGuard.tripped(PRESSURE)) return;
+        try {
+            pipesnphysics$clearForeignPressure(level, self, pipe);
+        } catch (RuntimeException | LinkageError failure) {
+            FeatureGuard.trip(PRESSURE, failure);
+        }
     }
 
     /**
-     * Under the engine a PIPE carries no Create pressure. Pressure is only ever meaningful where a
-     * pump publishes it on its own two flanks — that is how every pump states its strength and how
-     * the engine reads another mod's (§2) — so a pump cell is left alone and everything else is
-     * cleared here.
+     * Under the engine a PIPE carries no Create pressure of its own. Pressure is only ever meaningful
+     * where a pump publishes it on its own two flanks — that is how every pump states its strength and
+     * how the engine reads another mod's (§2) — so a foreign pump cell is left alone and everything else
+     * is cleared here, then given back exactly the {@link EndpointPressure} the engine publishes on its
+     * faces that open onto a machine or a mouth (none on any face between two pipes).
      *
      * What this is for: a foreign pump keeps distributing pressure DOWN the run from its own block
      * entity's tick, which nothing of ours can cancel in general (the method lives on its class).
@@ -84,12 +105,18 @@ public abstract class PipeHeartbeatMixin {
         if (!EngineTickHandler.suppressesCreateTransport(self)) return;
         if (pipe.interfaces == null) return;
         BlockPos pos = self.getBlockPos();
-        if (Pumps.isPump(level, pos, self.getBlockState())) return;
+        if (Pumps.isPump(level, pos, self.getBlockState())) {
+            // A pump's flanks are its published strength, so they are never wiped. A stock pump publishes
+            // nothing of its own, so it may carry the engine's endpoint pressure where it opens onto one.
+            if (self.getClass() == PumpBlockEntity.class) EndpointPressure.apply(level, pos, pipe, level.getGameTime());
+            return;
+        }
         for (PipeConnection connection : pipe.interfaces.values()) {
             Couple<Float> pressure = connection.getPressure();
             if (pressure.getFirst() == 0 && pressure.getSecond() == 0) continue;
             pressure.set(true, 0f);
             pressure.set(false, 0f);
         }
+        EndpointPressure.apply(level, pos, pipe, level.getGameTime());
     }
 }

@@ -144,6 +144,27 @@ public final class OpenEndPipes {
         return pipe.provideHandler().getCapability().getFluidInTank(0);
     }
 
+    /**
+     * The intake {@code probe} as Create's own world drain would actually hand it over, or the probe
+     * unchanged. Another mod may decorate what {@code removeFluidFromSpace} returns — Thirst Was Taken
+     * adds a water-grade component — and every drain later matches on fluid AND components, so a
+     * probe minted as a bare {@code new FluidStack(type, 1000)} never matched the drained stack and the
+     * mouth moved nothing. Asking Create's method in SIMULATE (it only reads) gets the same stack the
+     * drain will return. Only the components are taken from it; the amount stays the probe's.
+     */
+    public static FluidStack asCreateDrains(Level level, BlockPos spacePos, Direction faceTowardPipe,
+                                            FluidStack probe) {
+        if (probe.isEmpty() || faceTowardPipe == null || level.isClientSide()) return probe;
+        Map<BlockPos, OpenEndedPipe> map = PIPE_BY_SPACE.computeIfAbsent(level.dimension(), k -> new HashMap<>());
+        OpenEndedPipe pipe = map.get(spacePos);
+        if (pipe == null || !pipe.getPos().equals(spacePos.relative(faceTowardPipe))) {
+            pipe = build(spacePos, faceTowardPipe);
+        }
+        pipe.manageSource(level, null);
+        FluidStack drained = ((OpenEndedPipeAccessor) pipe).pipesnphysics$removeFluidFromSpace(true);
+        return FluidStack.isSameFluid(drained, probe) ? drained.copyWithAmount(probe.getAmount()) : probe;
+    }
+
     /** The handler for an already-discovered open end, or null — transfer time never mints a new mouth. */
     public static IFluidHandler existing(Level level, BlockPos spacePos) {
         Map<BlockPos, OpenEndedPipe> pipes = PIPE_BY_SPACE.get(level.dimension());

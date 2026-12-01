@@ -1,10 +1,11 @@
 package de.devin.pipesnphysics.engine;
 
-import de.devin.pipesnphysics.engine.graph.Edge;
-import de.devin.pipesnphysics.engine.graph.Graph;
-import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
-import net.neoforged.neoforge.fluids.FluidStack;
+import de.devin.pipesnphysics.engine.core.Cell;
+import de.devin.pipesnphysics.engine.core.Edge;
+import de.devin.pipesnphysics.engine.core.Face;
+import de.devin.pipesnphysics.engine.core.Graph;
+import de.devin.pipesnphysics.engine.core.Parcel;
+import de.devin.pipesnphysics.engine.flow.SettleNote;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -86,8 +87,8 @@ public record Solution(
         Map<Integer, Double> nodeCeilings,
         Map<Integer, Double> nodeAnchors,
         Set<Integer> gasHeadNodes,
-        Map<Integer, FluidStack> edgeFluids,
-        Map<Integer, FluidStack> restFluids,
+        Map<Integer, Parcel> edgeFluids,
+        Map<Integer, Parcel> restFluids,
         Set<Integer> blockedEdges,
         Set<Integer> stalledEdges,
         Set<Integer> noHeadEdges,
@@ -100,42 +101,11 @@ public record Solution(
     public enum Reason { VALVE, PUMP_OFF, CREST, SINK_FULL, SOURCE_DRY, CHECK_VALVE, OTHER_FLUID }
 
     /**
-     * Which settle path examined an edge this tick — the difference between "the engine weighed
-     * this run and decided nothing should move" and "no code looked at it at all".
-     *
-     * Quiescence is this engine's dominant failure mode AND its most common correct answer, so the
-     * two are indistinguishable from the outside: a bail written for one reason silently swallows
-     * every other state that reaches it, and an early return emits no flow, no stall reason and no
-     * tag. Every such bail therefore names itself here, {@code /pipegraph} prints the ones that
-     * mean a run was skipped rather than judged, and the next "why does this not flow" report
-     * answers itself in the dump instead of in a code read.
-     *
-     * The values are in {@code SettlingRun.settle()}'s own order — each one is a return in that
-     * method — so the set of settle bails is enumerable rather than something to go find.
-     */
-    public enum SettleNote {
-        /** The brigade owns this edge (it flowed): top-up and shed only, no resting profile. */
-        FLOWING,
-        /** Two fluids met at a boundary; the run stood down for the reaction. */
-        COLLIDED,
-        /** A fill-only GAS line: its packing target is a display field the mirrored frame cannot read. */
-        HELD_GAS,
-        /** Zero cells — a wire has no column to settle; only a pump can cross it. */
-        WIRE,
-        /** A sealed primed column: every cell full, both ends submerged, held by design. */
-        SEALED,
-        /** Neither end offered a resting line — plain gravity pooling, plus any pump pushing in. */
-        NO_DATUM,
-        /** Settled against the full hydrostatic profile: the ordinary path. */
-        PROFILE
-    }
-
-    /**
      * One fluid pass's solved flow, signed per edge index (positive = a→b), in mB/t. The transfer
      * brigade ({@link PipeFlowExecutor}) executes these through the pipes' stored volume; passes
      * run in the solve's order (largest fluid first).
      */
-    public record FlowPass(FluidStack fluid, double[] edgeFlow) {}
+    public record FlowPass(Parcel fluid, double[] edgeFlow) {}
 
     /**
      * A pump's operating point on its (linear) pump curve, so the goggle can show
@@ -158,10 +128,10 @@ public record Solution(
     /**
      * One planned endpoint-to-endpoint movement; amount is the stack's amount in mB. {@code fromFace}/
      * {@code toFace} are the sides to drain/fill a SIDE-SPECIFIC handler through (see {@link
-     * BoundaryColumn#accessFace}); null means resolve side-agnostically.
+     * Vessel#accessFace}); null means resolve side-agnostically.
      */
-    public record Transfer(BlockPos from, Direction fromFace, BlockPos to, Direction toFace, FluidStack fluid) {
-        public Transfer(BlockPos from, BlockPos to, FluidStack fluid) {
+    public record Transfer(Cell from, Face fromFace, Cell to, Face toFace, Parcel fluid) {
+        public Transfer(Cell from, Cell to, Parcel fluid) {
             this(from, null, to, null, fluid);
         }
     }

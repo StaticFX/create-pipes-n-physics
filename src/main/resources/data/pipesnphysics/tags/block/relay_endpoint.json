@@ -2,6 +2,8 @@
   "replace": false,
   "values": [
     { "id": "simulated:docking_connector", "required": false },
-    { "id": "simulated:paired_docking_connector", "required": false }
+    { "id": "simulated:paired_docking_connector", "required": false },
+    { "id": "loconautics:hose_winch", "required": false },
+    { "id": "loconautics:hose_connector", "required": false }
   ]
 }

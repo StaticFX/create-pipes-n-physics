@@ -7,7 +7,10 @@ import com.simibubi.create.foundation.item.TooltipModifier;
 import de.devin.pipesnphysics.compat.SableCompat;
 import de.devin.pipesnphysics.datagen.PnpLanguageProvider;
 import de.devin.pipesnphysics.display.PnpDisplaySources;
+import de.devin.pipesnphysics.engine.pump.EndpointPressure;
 import de.devin.pipesnphysics.engine.EngineTickHandler;
+import de.devin.pipesnphysics.engine.core.CoreLog;
+import de.devin.pipesnphysics.guard.FeatureGuard;
 import de.devin.pipesnphysics.engine.boundary.OpenEndPipes;
 import de.devin.pipesnphysics.engine.boundary.RelayDetector;
 import de.devin.pipesnphysics.engine.command.PipeGraphCommand;
@@ -55,6 +58,7 @@ public class PipesNPhysics {
             );
 
     public PipesNPhysics(IEventBus modBus, ModContainer container) {
+        CoreLog.install(LOGGER::warn);
         REGISTRATE.registerEventListeners(modBus);
         container.registerConfig(ModConfig.Type.SERVER, PipesNPhysicsConfig.SERVER_SPEC);
         container.registerConfig(ModConfig.Type.CLIENT, PipesNPhysicsConfig.CLIENT_SPEC);
@@ -91,8 +95,10 @@ public class PipesNPhysics {
             EngineTickHandler.clear();
             OpenEndPipes.clear();
             RelayDetector.clear();
+            EndpointPressure.clear();
             PipeContentCarry.clear();
             TestSideHandlers.clear();
+            FeatureGuard.reset();
         });
     }
 

@@ -39,6 +39,7 @@ public class PipesNPhysicsConfig {
     public static final ModConfigSpec.BooleanValue AUTO_DETECT_RELAY_HANDLERS;
     public static final ModConfigSpec.BooleanValue ENABLE_FOREIGN_PUMPS;
     public static final ModConfigSpec.DoubleValue FOREIGN_PUMP_STRENGTH_SCALE;
+    public static final ModConfigSpec.BooleanValue PUBLISH_ENDPOINT_PRESSURE;
     public static final ModConfigSpec.BooleanValue ENABLE_NETWORK_CACHE;
     public static final ModConfigSpec.BooleanValue ENABLE_DYNAMIC_TANK_MASS;
     public static final ModConfigSpec.BooleanValue EXPERIMENTAL_TANK_COG;
@@ -149,6 +150,13 @@ public class PipesNPhysicsConfig {
                         "pushes twice Create's pressure lifts twice as high here. Lower it to rein in an",
                         "addon pump that dwarfs the rest of your plumbing.")
                 .defineInRange("foreignPumpStrengthScale", 1.0, 0.0, 100.0);
+        PUBLISH_ENDPOINT_PRESSURE = server
+                .comment("Show Create-style pump pressure on the pipe faces that open onto a machine or an",
+                        "open end, for mods that read it to tell whether a pump is driving them (the",
+                        "Loconautics hose needs it). Only those faces carry it, and only while a running",
+                        "pump can actually reach that end; pipes in between stay clear, so no other mod",
+                        "can run Create's own transport beside the engine. Off = no pipe carries pressure.")
+                .define("publishEndpointPressure", true);
         ENABLE_NETWORK_CACHE = server
                 .comment("Reuse each pipe network's discovered graph across ticks instead of re-scanning",
                         "it from the world every solve. Every edit that can change a network's shape",
@@ -510,5 +518,15 @@ public class PipesNPhysicsConfig {
         client.pop();
         client.pop(); // sable
         CLIENT_SPEC = client.build();
+    }
+
+    /**
+     * Whether the engine is on, safe to ask from CLIENT code. Server config only exists once a world is
+     * joined (and synced), but render and ponder hooks run before that — on world load and from the main
+     * menu — where reading {@code ENABLE_ENGINE} directly throws. Unloaded reads as off, so Create's own
+     * behaviour stands in until the config arrives.
+     */
+    public static boolean engineEnabled() {
+        return SERVER_SPEC.isLoaded() && ENABLE_ENGINE.get();
     }
 }

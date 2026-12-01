@@ -1,5 +1,7 @@
 package de.devin.pipesnphysics.gametest.physics;
 
+import de.devin.pipesnphysics.engine.bridge.FluidKinds;
+import de.devin.pipesnphysics.engine.flow.SettleNote;
 import com.simibubi.create.AllBlocks;
 import com.simibubi.create.content.fluids.FluidPropagator;
 import com.simibubi.create.content.fluids.FluidTransportBehaviour;
@@ -688,8 +690,8 @@ public class FlowBrigadeTests {
             }
             FluidStack water = new FluidStack(Fluids.WATER, 1);
             Solution flowing = new Solution(flows, List.of(),
-                    List.of(new Solution.FlowPass(water, passFlow)), new int[graph.edges().size()],
-                    new Solution.SettleNote[graph.edges().size()],
+                    List.of(new Solution.FlowPass(FluidKinds.parcel(water), passFlow)), new int[graph.edges().size()],
+                    new SettleNote[graph.edges().size()],
                     Map.of(), Map.of(), Map.of(), Set.of(), Map.of(), Map.of(),
                     Set.of(), Set.of(), Set.of(), Set.of(), Map.of(), Map.of(), true);
 
@@ -806,9 +808,9 @@ public class FlowBrigadeTests {
                 passFlow[e.index()] = aToB ? rate : -rate;
             }
             Solution trickle = new Solution(flows, List.of(),
-                    List.of(new Solution.FlowPass(new FluidStack(Fluids.WATER, 1), passFlow)),
+                    List.of(new Solution.FlowPass(FluidKinds.parcel(new FluidStack(Fluids.WATER, 1)), passFlow)),
                     new int[graph.edges().size()],
-                    new Solution.SettleNote[graph.edges().size()],
+                    new SettleNote[graph.edges().size()],
                     Map.of(), Map.of(), Map.of(), Set.of(), Map.of(), Map.of(),
                     Set.of(), Set.of(), Set.of(), Set.of(), Map.of(), Map.of(), true);
 
@@ -942,9 +944,9 @@ public class FlowBrigadeTests {
                 passFlow[e.index()] = aToB ? rate : -rate;
             }
             Solution starved = new Solution(flows, List.of(),
-                    List.of(new Solution.FlowPass(new FluidStack(Fluids.WATER, 1), passFlow)),
+                    List.of(new Solution.FlowPass(FluidKinds.parcel(new FluidStack(Fluids.WATER, 1)), passFlow)),
                     new int[graph.edges().size()],
-                    new Solution.SettleNote[graph.edges().size()],
+                    new SettleNote[graph.edges().size()],
                     Map.of(), Map.of(), Map.of(), Set.of(), Map.of(), Map.of(),
                     Set.of(), Set.of(), Set.of(), Set.of(), Map.of(), Map.of(), true);
 

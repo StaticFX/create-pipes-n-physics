@@ -1,5 +1,6 @@
 package de.devin.pipesnphysics.engine.net;
 
+import de.devin.pipesnphysics.guard.FeatureGuard;
 import de.devin.pipesnphysics.PipesNPhysics;
 import de.devin.pipesnphysics.client.PumpRangeClient;
 import de.devin.pipesnphysics.compat.SableCompat;
@@ -80,43 +81,44 @@ public final class EnginePackets {
     }
 
     private static void onPumpRange(PumpRangePayload payload, IPayloadContext ctx) {
-        ctx.enqueueWork(() -> PumpRangeClient.receive(
-                payload, ctx.player().level().getGameTime()));
+        ctx.enqueueWork(() -> FeatureGuard.attempt("pump reach overlay update", () -> PumpRangeClient.receive(
+                payload, ctx.player().level().getGameTime())));
     }
 
     private static void onPumpRangeRequest(PumpRangeRequest request, IPayloadContext ctx) {
-        ctx.enqueueWork(() -> {
+        ctx.enqueueWork(() -> FeatureGuard.attempt("pump reach probe", () -> {
             if (!(ctx.player() instanceof ServerPlayer player)) return;
             if (!allowRequest(player, "pipesnphysics_range_at", request.pos())) return;
             PacketDistributor.sendToPlayer(player,
                     PumpRangeProbe.probe(player.serverLevel(), request.pos()));
-        });
+        }));
     }
 
     private static void onGraphOverlay(GraphOverlayPayload payload, IPayloadContext ctx) {
-        ctx.enqueueWork(() -> GraphOverlay.receive(payload));
+        ctx.enqueueWork(() -> FeatureGuard.attempt("/pipegraph overlay update", () -> GraphOverlay.receive(payload)));
     }
 
     private static void onGraphOverlayRequest(GraphOverlayRequest request, IPayloadContext ctx) {
-        ctx.enqueueWork(() -> {
+        ctx.enqueueWork(() -> FeatureGuard.attempt("/pipegraph overlay refresh", () -> {
             if (!(ctx.player() instanceof ServerPlayer player)) return;
             BlockPos seed = BlockPos.of(request.seed());
             if (!allowRequest(player, "pipesnphysics_graph_at", seed)) return;
             GraphOverlayPayload payload = PipeGraphCommand.buildOverlay(player.serverLevel(), seed);
             if (payload != null) PacketDistributor.sendToPlayer(player, payload);
-        });
+        }));
     }
 
     private static void onPipeStatus(PipeStatusPayload payload, IPayloadContext ctx) {
-        ctx.enqueueWork(() -> PipeStatusClient.receive(payload, ctx.player().level().getGameTime()));
+        ctx.enqueueWork(() -> FeatureGuard.attempt("pipe goggle update",
+                () -> PipeStatusClient.receive(payload, ctx.player().level().getGameTime())));
     }
 
     private static void onPipeStatusRequest(PipeStatusRequest request, IPayloadContext ctx) {
-        ctx.enqueueWork(() -> {
+        ctx.enqueueWork(() -> FeatureGuard.attempt("pipe goggle probe", () -> {
             if (!(ctx.player() instanceof ServerPlayer player)) return;
             if (!allowRequest(player, "pipesnphysics_probe_at", request.pos())) return;
             PacketDistributor.sendToPlayer(player,
                     PipeProbe.probe(player.serverLevel(), request.pos()));
-        });
+        }));
     }
 }

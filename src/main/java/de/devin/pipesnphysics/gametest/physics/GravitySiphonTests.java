@@ -135,7 +135,7 @@ public class GravitySiphonTests {
      * and the sealed full column must not lose its prime to the idle waterline recede (which
      * would show as the SOURCE gaining fluid back from its own leg).
      */
-    @GameTest(template = "gravity/siphon_arch", templateNamespace = PipesNPhysics.ID, timeoutTicks = 140)
+    @GameTest(template = "gravity/siphon_arch", templateNamespace = PipesNPhysics.ID, timeoutTicks = 220)
     public static void primedSiphonFlowsAndKeepsItsPrime(GameTestHelper helper) {
         BlockPos tankA = new BlockPos(1, 1, 1);
         BlockPos tankB = new BlockPos(5, 1, 1);
@@ -153,7 +153,8 @@ public class GravitySiphonTests {
                 cell.flush();
             }
         });
-        helper.runAfterDelay(120, () -> {
+        // 200 ticks: tanks headed at their cavity surface flow more slowly (2026-12-01).
+        helper.runAfterDelay(200, () -> {
             int a = amount(helper, tankA);
             int b = amount(helper, tankB);
             if (b < 1200 || a > 3950) {

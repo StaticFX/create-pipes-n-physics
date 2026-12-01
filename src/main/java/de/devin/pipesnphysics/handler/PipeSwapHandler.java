@@ -1,5 +1,6 @@
 package de.devin.pipesnphysics.handler;
 
+import de.devin.pipesnphysics.guard.FeatureGuard;
 import com.simibubi.create.content.fluids.FluidPropagator;
 import com.simibubi.create.content.fluids.FluidTransportBehaviour;
 import com.simibubi.create.content.fluids.pipes.EncasedPipeBlock;
@@ -40,6 +41,10 @@ import java.util.List;
 public class PipeSwapHandler {
     @SubscribeEvent
     public static void onUseItemOnBlock(UseItemOnBlockEvent event) {
+        FeatureGuard.attempt("pipe swap", () -> handleUseItemOnBlock(event));
+    }
+
+    private static void handleUseItemOnBlock(UseItemOnBlockEvent event) {
         if (event.getUsePhase() != UseItemOnBlockEvent.UsePhase.ITEM_AFTER_BLOCK) return;
 
         Player player = event.getPlayer();

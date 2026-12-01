@@ -1,5 +1,7 @@
 package de.devin.pipesnphysics.engine.probe;
 
+import de.devin.pipesnphysics.engine.core.Parcel;
+import de.devin.pipesnphysics.engine.bridge.FluidKinds;
 import de.devin.pipesnphysics.PipesNPhysicsConfig;
 import de.devin.pipesnphysics.compat.SableCompat;
 import de.devin.pipesnphysics.engine.EdgeFlow;
@@ -179,9 +181,9 @@ public final class PipeProbe {
                                         BlockPos pos, PipeStore.Store store, EndpointHeads heads) {
         if (store != null && store.amount() > 0) return store.fluid();
         if (PipeStore.capacityMb() > 0) return FluidStack.EMPTY;
-        FluidStack fluid = solution.edgeFluids().getOrDefault(edge.index(), FluidStack.EMPTY);
+        FluidStack fluid = FluidKinds.stack(solution.edgeFluids().getOrDefault(edge.index(), Parcel.EMPTY));
         if (fluid.isEmpty() && heads.known()) {
-            FluidStack rest = solution.restFluids().getOrDefault(edge.index(), FluidStack.EMPTY);
+            FluidStack rest = FluidKinds.stack(solution.restFluids().getOrDefault(edge.index(), Parcel.EMPTY));
             if (!rest.isEmpty()
                     && heads.interpolatedAt(edge, cell) >= SableCompat.getWorldY(level, pos) - 0.45) {
                 fluid = rest;
@@ -422,7 +424,7 @@ public final class PipeProbe {
      */
     private static boolean wallHasSomethingToStop(ServerLevel level, Graph graph,
                                                   Solution solution, Edge edge) {
-        if (!solution.restFluids().getOrDefault(edge.index(), FluidStack.EMPTY).isEmpty()) {
+        if (!FluidKinds.stack(solution.restFluids().getOrDefault(edge.index(), Parcel.EMPTY)).isEmpty()) {
             return true;
         }
         for (BlockPos pos : edge.pipes()) {
@@ -484,8 +486,8 @@ public final class PipeProbe {
         while (!queue.isEmpty()) {
             int node = queue.poll();
             for (Edge edge : graph.edgesOf(node)) {
-                boolean wet = !solution.restFluids()
-                        .getOrDefault(edge.index(), FluidStack.EMPTY).isEmpty();
+                boolean wet = !FluidKinds.stack(solution.restFluids()
+                        .getOrDefault(edge.index(), Parcel.EMPTY)).isEmpty();
                 if (wet || solution.edgeFlows().get(edge.index()).mbPerTick() != 0) continue;
                 dryEdges.putIfAbsent(edge.index(), cause);
                 int other = edge.a() == node ? edge.b() : edge.a();
@@ -579,11 +581,11 @@ public final class PipeProbe {
     /** The strongest branch's pass fluid, falling back to any branch's rest fluid when idle. */
     private static FluidStack nodeFluid(Graph graph, Solution solution, Node node, int strongestEdge) {
         FluidStack fluid = strongestEdge >= 0
-                ? solution.edgeFluids().getOrDefault(strongestEdge, FluidStack.EMPTY)
+                ? FluidKinds.stack(solution.edgeFluids().getOrDefault(strongestEdge, Parcel.EMPTY))
                 : FluidStack.EMPTY;
         if (fluid.isEmpty()) {
             for (Edge edge : graph.edgesOf(node.index())) {
-                FluidStack rest = solution.restFluids().getOrDefault(edge.index(), FluidStack.EMPTY);
+                FluidStack rest = FluidKinds.stack(solution.restFluids().getOrDefault(edge.index(), Parcel.EMPTY));
                 if (!rest.isEmpty()) return rest;
             }
         }

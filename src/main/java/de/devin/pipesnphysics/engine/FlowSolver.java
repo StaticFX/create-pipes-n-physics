@@ -1,9 +1,15 @@
 package de.devin.pipesnphysics.engine;
 
+import de.devin.pipesnphysics.engine.flow.SettleNote;
 import de.devin.pipesnphysics.PipesNPhysicsConfig;
 import de.devin.pipesnphysics.compat.SableCompat;
 import de.devin.pipesnphysics.engine.boundary.BoundaryColumn;
 import de.devin.pipesnphysics.engine.boundary.RelayDetector;
+import de.devin.pipesnphysics.engine.bridge.ColumnVessel;
+import de.devin.pipesnphysics.engine.bridge.CoreGraphs;
+import de.devin.pipesnphysics.engine.bridge.FluidKinds;
+import de.devin.pipesnphysics.engine.bridge.WorldSite;
+import de.devin.pipesnphysics.engine.core.Parcel;
 import de.devin.pipesnphysics.engine.graph.Edge;
 import de.devin.pipesnphysics.engine.graph.Graph;
 import de.devin.pipesnphysics.engine.graph.Node;
@@ -52,244 +58,63 @@ import java.util.Set;
  */
 public final class FlowSolver {
     private static final double MIN_PUMP_SPEED = 0.01;
-    /** Flows below this (mB/t) count as idle for the network's active/sleep decision. */
-    static final double ACTIVE_FLOW_EPS = 0.05;
-    /** Flows below this (mB/t) are numerical noise, not a direction. */
-    static final double FLOW_TOLERANCE = 1.0e-7;
 
     private FlowSolver() {}
 
     public static Solution solve(Level level, Graph graph) {
-        if (graph.isEmpty() || graph.edges().isEmpty()) return Solution.idle(graph);
+        if (graph.isEmpty() || graph.edges().isEmpty()) return Solution.idle(CoreGraphs.of(graph));
+        return FluidSolve.solve(input(level, graph));
+    }
 
-        Columns columns = Columns.collect(level, graph);
-        if (columns.distinct().isEmpty()) return Solution.idle(graph);
-
-        List<FluidStack> groupSamples = groupSamplesByVolume(columns.distinct());
-        if (groupSamples.isEmpty()) return Solution.idle(graph);
-
-        Map<Integer, PumpState> pumps = collectPumps(level, graph);
-        // Per-edge data that does NOT depend on the fluid (the valve throttle and the crest geometry):
-        // resolve it ONCE here rather than re-scanning every pipe cell's BE / world-Y on every fluid pass.
-        Map<Integer, EdgeStatics> edgeStatics = computeEdgeStatics(level, graph);
-
-        GroupResults results = new GroupResults(graph.edges().size());
-        Set<BlockPos> claimedEmpties = new HashSet<>();
-        boolean active = false;
-
-        for (FluidStack sample : groupSamples) {
-            active |= new FluidPass(level, graph, columns, pumps, edgeStatics, sample,
-                    claimedEmpties, results).run();
-        }
-
-        settleBlockedRuns(graph, columns, results);
-
-        Set<Integer> stalled = new HashSet<>(results.stalledEdges);
-        stalled.removeAll(results.movingEdges);
-        Set<Integer> noHead = new HashSet<>(results.noHeadEdges);
-        noHead.removeAll(results.movingEdges);
-        Set<Integer> blocked = new HashSet<>(results.blockedEdges);
-        blocked.removeAll(results.movingEdges);
-        Set<Integer> held = new HashSet<>(results.heldEdges);
-        held.removeAll(results.movingEdges);
-        return new Solution(toEdgeFlows(graph, results.edgeFlow), results.transfers,
-                results.passes, new int[graph.edges().size()],
-                new Solution.SettleNote[graph.edges().size()],
-                results.nodeHeads, results.nodeCeilings, results.nodeAnchors,
-                results.gasHeadNodes, results.edgeFluids, results.restFluids, blocked, stalled, noHead, held,
-                results.edgeReasons, results.pumpLoads, active);
+    /** Everything the core solve reads of the world, gathered once for this tick. */
+    static FluidSolve.Input input(Level level, Graph graph) {
+        return new FluidSolve.Input(CoreGraphs.of(graph), columns(level, graph), collectPumps(level, graph),
+                computeEdgeStatics(level, graph), new WorldSite(level, graph), PipeFlowExecutor.params(),
+                kind -> effectiveViscosity(level, FluidKinds.stack(Parcel.of(kind, 1))));
     }
 
     /**
-     * Mutable accumulators shared by the per-fluid passes of one solve. {@code edgeFlow} sums each
-     * pass's signed flow per edge; {@code strongestEdgeFlow} tracks the strongest single pass so the
-     * dominant fluid claims the edge's display entry.
+     * The network's fluid endpoints, one vessel per {@link BoundaryColumn#identity()} so a multiblock
+     * tank with several pipe connections is ONE column. Every finite reservoir is shown to the relay
+     * detector as it is read, which is how a handler that gains fluid by itself is learned.
      */
-    static final class GroupResults {
-        final double[] edgeFlow;
-        final double[] strongestEdgeFlow;
-        final Map<Integer, Double> nodeHeads = new HashMap<>();
-        final Map<Integer, Double> nodeCeilings = new HashMap<>();
-        final Map<Integer, Double> nodeAnchors = new HashMap<>();
-        /** Nodes whose published head is a GAS (buoyancy) quantity rather than a world elevation. */
-        final Set<Integer> gasHeadNodes = new HashSet<>();
-        final Map<Integer, FluidStack> edgeFluids = new HashMap<>();
-        final Map<Integer, FluidStack> restFluids = new HashMap<>();
-        final Set<Integer> blockedEdges = new HashSet<>();
-        final Set<Integer> stalledEdges = new HashSet<>();
-        final Set<Integer> noHeadEdges = new HashSet<>();
-        final Set<Integer> heldEdges = new HashSet<>();
-        final Set<Integer> movingEdges = new HashSet<>();
-        /**
-         * The runs an earlier pass has taken for its own fluid this tick — a pipe carries one at a
-         * time, so a later pass is walled off them (the edge twin of {@code claimedEmpties}). Every
-         * pass that solves real flow claims, STALLED ones included: a stalled pass still runs its
-         * brigade over the pipes, so its column would meet the other fluid there.
-         */
-        final Set<Integer> claimedRuns = new HashSet<>();
-        final Map<Integer, Solution.Reason> edgeReasons = new HashMap<>();
-        final Map<Integer, Solution.PumpLoad> pumpLoads = new HashMap<>();
-        final List<Solution.Transfer> transfers = new ArrayList<>();
-        final List<Solution.FlowPass> passes = new ArrayList<>();
-
-        GroupResults(int edgeCount) {
-            edgeFlow = new double[edgeCount];
-            strongestEdgeFlow = new double[edgeCount];
+    private static FluidSolve.Columns columns(Level level, Graph graph) {
+        FluidSolve.Columns columns = new FluidSolve.Columns();
+        MouthConditions mouths = MouthConditions.of(level, graph);
+        Map<BlockPos, ColumnVessel> byIdentity = new LinkedHashMap<>();
+        for (Node node : graph.nodes()) {
+            BoundaryColumn resolved;
+            if (node.isHandler()) {
+                resolved = BoundaryColumn.resolve(level, node);
+                if (resolved != null && resolved.isFiniteReservoir()) {
+                    RelayDetector.observe(level, resolved.accessPos(),
+                            resolved.contents().getFluid(), resolved.contentMb());
+                }
+            } else if (node.isOpenEnd()) {
+                resolved = mouths.column(level, node);
+            } else {
+                continue;
+            }
+            if (resolved == null) continue;
+            columns.add(node.index(), byIdentity.computeIfAbsent(resolved.identity(),
+                    k -> new ColumnVessel(level, resolved)));
         }
+        return columns;
     }
 
-    /**
-     * A BLOCKED run — an unpowered pump, a shut filter — that touches a reservoir STILL HOLDING fluid
-     * has that fluid sitting in the pipe up to the blockage: it must render as settled water, not
-     * blank. The blocked branch never assembled, so it got no rest fluid or heads; supply them here
-     * from the filled reservoir (flat at its surface, so {@code restEdge} fills the submerged cells).
-     * Gated on the endpoint reservoir being NON-EMPTY, so the downstream of a shut gate into an empty
-     * tank still renders DRY (the "no phantom water past a barrier" invariant). Moving edges are
-     * skipped — a later pass carried real flow across the same cut.
-     */
-    private static void settleBlockedRuns(Graph graph, Columns columns, GroupResults results) {
-        for (int edgeIndex : results.blockedEdges) {
-            if (results.movingEdges.contains(edgeIndex) || results.restFluids.containsKey(edgeIndex)) continue;
-            Edge edge = graph.edge(edgeIndex);
-            BoundaryColumn supply = filledReservoir(columns, edge.a());
-            if (supply == null) supply = filledReservoir(columns, edge.b());
-            if (supply == null) continue;
-            boolean gas = supply.contents().getFluid().getFluidType().isLighterThanAir();
-            double head = supply.head(gas);
-            results.restFluids.put(edgeIndex, supply.contents().copyWithAmount(1));
-            tagHead(results, edge.a(), head, gas);
-            tagHead(results, edge.b(), head, gas);
-        }
-    }
 
-    /** Publish a fallback head for a node that has none, remembering whether it is a GAS quantity. */
-    private static void tagHead(GroupResults results, int node, double head, boolean gas) {
-        if (results.nodeHeads.putIfAbsent(node, head) != null) return;
-        if (gas) results.gasHeadNodes.add(node);
-    }
-
-    /** The finite reservoir column at a graph node if it currently HOLDS fluid, else null. */
-    private static BoundaryColumn filledReservoir(Columns columns, int node) {
-        BoundaryColumn column = columns.byNode(node);
-        return column != null && column.isFiniteReservoir() && !column.isEmpty() ? column : null;
-    }
-
+    
+    
+    
+    
     // ------------------------------------------------------------------ columns
 
-    /**
-     * The network's fluid endpoints as {@link BoundaryColumn}s, deduplicated by
-     * {@link BoundaryColumn#identity()} so a multiblock tank with several pipe connections
-     * appears as ONE column; {@code byNode} resolves each graph node to its (possibly shared)
-     * column.
-     */
-    static final class Columns {
-        private final Map<Integer, BoundaryColumn> byNode = new HashMap<>();
-        private final List<BoundaryColumn> distinct = new ArrayList<>();
-
-        static Columns collect(Level level, Graph graph) {
-            Columns columns = new Columns();
-            // What this network's mouths may drink this tick: the spill latch and the pumps
-            // actually sucking on them, resolved once so every mouth reads the same way here
-            // and in the executor.
-            MouthConditions mouths = MouthConditions.of(level, graph);
-            Map<BlockPos, BoundaryColumn> byIdentity = new LinkedHashMap<>();
-            for (Node node : graph.nodes()) {
-                BoundaryColumn resolved;
-                if (node.isHandler()) {
-                    resolved = BoundaryColumn.resolve(level, node);
-                    // Feed the relay detector this handler's live contents so it can spot a block that
-                    // spontaneously gains fluid (a relay) versus one we merely fill (see RelayDetector).
-                    // FINITE RESERVOIRS ONLY: the detector's whole premise is that a capacitor's stored
-                    // amount moves only by OUR transfers, so it needs a REAL reading. A bottomless
-                    // column (hose pulley, relay endpoint) reports a synthetic constant — 4,000,000 mB
-                    // brimming or 0 empty — that never moves however much we draw, so every drain we
-                    // apply read back as an unexplained GAIN of exactly that amount and demoted the
-                    // block after STRIKES_TO_DEMOTE ticks of ordinary work. For a hose pulley that cost
-                    // it its isHosePulley identity (and with it the output latch) for the whole session,
-                    // curable only by breaking the block — the "works again after disconnect and
-                    // reconnect" report. A synthetic column can never be evidence either way.
-                    if (resolved != null && resolved.isFiniteReservoir()) {
-                        RelayDetector.observe(level, resolved.accessPos(),
-                                resolved.contents().getFluid(), resolved.contentMb());
-                    }
-                } else if (node.isOpenEnd()) {
-                    resolved = mouths.column(level, node);
-                } else {
-                    continue;
-                }
-                if (resolved == null) continue;
-                BoundaryColumn column = byIdentity.computeIfAbsent(resolved.identity(), k -> {
-                    columns.distinct.add(resolved);
-                    return resolved;
-                });
-                column.addMemberNode(node.index());
-                columns.byNode.put(node.index(), column);
-            }
-            return columns;
-        }
-
-        /** Every column once, regardless of how many graph nodes connect to it. */
-        List<BoundaryColumn> distinct() { return distinct; }
-
-        /** The column a graph node connects to, or null for junctions/pumps. */
-        BoundaryColumn byNode(int nodeIndex) { return byNode.get(nodeIndex); }
-    }
-
-    /** Present fluids ordered by total held volume, largest first — that pass claims empties first. */
-    private static List<FluidStack> groupSamplesByVolume(List<BoundaryColumn> columns) {
-        List<FluidStack> samples = new ArrayList<>();
-        List<Double> volumes = new ArrayList<>();
-        for (BoundaryColumn column : columns) {
-            // EVERY distinct fluid the column holds, not just its representative contents(): a
-            // multi-fluid basin must get a pass PER fluid so each can be drained (the drain-side
-            // dual of the participates() refill fix).
-            for (FluidStack held : column.heldFluids()) {
-                if (held.isEmpty()) continue;
-                // An infinite source (pulley / open-end intake) reports a brimming stand-in
-                // capacity, not real inventory; counting it would let a single atmospheric
-                // mouth outrank every real tank and seize the largest-volume-first pass.
-                // Register its fluid so a pass still runs, but contribute zero to the tally.
-                double volume = column.isInfiniteSource() ? 0 : held.getAmount();
-                int index = indexOfSameFluid(samples, held);
-                if (index < 0) {
-                    samples.add(held.copyWithAmount(1));
-                    volumes.add(volume);
-                } else {
-                    volumes.set(index, volumes.get(index) + volume);
-                }
-            }
-        }
-        List<FluidStack> ordered = new ArrayList<>(samples);
-        ordered.sort((x, y) -> Double.compare(
-                volumes.get(samples.indexOf(y)), volumes.get(samples.indexOf(x))));
-        return ordered;
-    }
-
-    private static int indexOfSameFluid(List<FluidStack> samples, FluidStack stack) {
-        for (int i = 0; i < samples.size(); i++) {
-            if (FluidStack.isSameFluidSameComponents(samples.get(i), stack)) return i;
-        }
-        return -1;
-    }
+    
+    
 
     // ------------------------------------------------------------------ pumps
 
-    /**
-     * A pump is an EMF source with a pump curve, not an unlimited-flow ideal source:
-     * its internal conductance caps free-flow throughput at roughly
-     * {@code |RPM| · flowPerRpm} mB/tick. Without that cap the solver would draw
-     * enormous flows whose friction drawdown drags suction-side heads far below the
-     * pipes and falsely trips the cavitation gate.
-     *
-     * A TURBINE is the same record with the head NEGATED: it takes its rated head back out of the
-     * line instead of adding it, keeps the identical one-way flanks (so it conducts only along
-     * FACING, which is what pins its rotation to one sign), and caps throughput at its own
-     * swallowing capacity. {@code driving} tells the two apart wherever the difference matters —
-     * a turbine is not the run's pump, however fast it happens to be turning.
-     */
-    record PumpState(boolean open, double head, Direction pushSide,
-                     double internalConductance, boolean driving) {}
-
+    
     private static Map<Integer, PumpState> collectPumps(Level level, Graph graph) {
         double headPerRpm = PipesNPhysicsConfig.PUMP_HEAD_PER_RPM.get();
         double flowPerRpm = PipesNPhysicsConfig.PUMP_FLOW_PER_RPM.get();
@@ -297,12 +122,12 @@ public final class FlowSolver {
         for (Node pump : graph.pumps()) {
             if (isTurbine(level, pump)) {
                 pumps.put(pump.index(), new PumpState(pump.pumpFacing() != null,
-                        -Turbines.ratedHead(level, pump.pos()), pump.pumpFacing(),
+                        -Turbines.ratedHead(level, pump.pos()), CoreGraphs.face(pump.pumpFacing()),
                         Turbines.internalConductance(level, pump.pos()), false));
                 continue;
             }
             double head = Pumps.strength(level, pump.pos()) * headPerRpm;
-            pumps.put(pump.index(), new PumpState(isPumpRunning(level, pump), head, pump.pumpFacing(),
+            pumps.put(pump.index(), new PumpState(isPumpRunning(level, pump), head, CoreGraphs.face(pump.pumpFacing()),
                     flowPerRpm / headPerRpm, true));
         }
         return pumps;
@@ -367,23 +192,7 @@ public final class FlowSolver {
 
     // ------------------------------------------------------------------ edge statics
 
-    /**
-     * Per-edge data that does not depend on the pass fluid: the valve throttle (a 0..1 conductance
-     * factor) and the crest geometry. {@code crestPos} is the fractional position of the run's
-     * highest cell, 0 (at node A) to 1 (at node B), which the solver's crest gate interpolates
-     * the local head at; {@code crestWet} is whether that cell actually HOLDS fluid — suction can
-     * hold an existing column but never create one, so a dry crest above the reachable potential
-     * gates instead of self-priming (wire mode, capacity 0, stores nothing and stays always-wet,
-     * keeping the legacy instant behaviour).
-     *
-     * {@code carrying} is the fluid standing in the run's cells — a pipe carries ONE fluid at a
-     * time, so a pass for a different one is walled rather than driven into the column already
-     * there ({@code FluidPass.runCarriesAnotherFluid}); {@code split} marks a run holding two at
-     * once, which admits neither until the settle has cleared it.
-     */
-    record EdgeStatics(double throttle, double crestHeight, double crestFloor, double crestPos,
-                       boolean crestWet, FluidStack carrying, boolean split) {}
-
+    
     /** Resolve every edge's fluid-independent {@link EdgeStatics} once, before the per-fluid passes. */
     private static Map<Integer, EdgeStatics> computeEdgeStatics(Level level, Graph graph) {
         Map<Integer, EdgeStatics> statics = new HashMap<>(graph.edges().size() * 2);
@@ -433,9 +242,7 @@ public final class FlowSolver {
      * to the full suction limit like any siphon — the fraction never shrinks a working line.
      */
     public static double pumpPrimeAllowance(double pumpHead) {
-        if (pumpHead <= 0) return 0;
-        return Math.min(pumpHead * PipesNPhysicsConfig.PUMP_PULL_HEAD_FRACTION.get(),
-                PipesNPhysicsConfig.SUCTION_LIMIT.get());
+        return PipeFlowExecutor.params().pumpPrimeAllowance(pumpHead);
     }
 
     /** One edge's fluid-independent statics: its valve throttle and its crest geometry. */
@@ -470,7 +277,7 @@ public final class FlowSolver {
         // its lip sits exactly at the gate boundary, never walled a hair above it.
         double crestFloor = crestCell != null ? PipeWindow.lipY(level, crestCell) : Double.NaN;
         return new EdgeStatics(runThrottle(level, graph, edge),
-                crestHeight, crestFloor, crestPos, crestWet, carrying, split);
+                crestHeight, crestFloor, crestPos, crestWet, FluidKinds.parcel(carrying), split);
     }
 
     /**
@@ -504,18 +311,4 @@ public final class FlowSolver {
 
     // ------------------------------------------------------------------ output
 
-    private static List<EdgeFlow> toEdgeFlows(Graph graph, double[] edgeFlow) {
-        List<EdgeFlow> flows = new ArrayList<>(graph.edges().size());
-        for (Edge edge : graph.edges()) {
-            double flow = edgeFlow[edge.index()];
-            int mb = (int) Math.round(Math.abs(flow));
-            if (mb == 0) {
-                flows.add(EdgeFlow.none(edge.index()));
-            } else {
-                flows.add(new EdgeFlow(edge.index(),
-                        flow > 0 ? EdgeFlow.Direction.A_TO_B : EdgeFlow.Direction.B_TO_A, mb));
-            }
-        }
-        return flows;
-    }
 }

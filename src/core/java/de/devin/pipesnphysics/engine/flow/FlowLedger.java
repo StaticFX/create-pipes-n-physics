@@ -1,22 +1,21 @@
 package de.devin.pipesnphysics.engine.flow;
 
-import de.devin.pipesnphysics.engine.Solution;
-import de.devin.pipesnphysics.engine.graph.Edge;
+import de.devin.pipesnphysics.engine.core.Edge;
 
 /**
  * What one tick of flow execution actually did. The per-edge amounts are written straight into
  * the {@code Solution.actualFlow} array (the same instance the graph cache serves to goggle and
  * overlay probes), so "what the player is shown" and "what really moved" are one value. The
- * per-edge {@link Solution.SettleNote}s ride the same way: what MOVED and what LOOKED are both
+ * per-edge {@link SettleNote}s ride the same way: what MOVED and what LOOKED are both
  * facts about the executed tick, and a zero is only readable next to the path that produced it.
  */
 public final class FlowLedger {
     private final int[] edgeMovedMb;
-    private final Solution.SettleNote[] settleNotes;
+    private final SettleNote[] settleNotes;
     private boolean movedAny;
     private boolean settling;
 
-    public FlowLedger(int[] edgeMovedMb, Solution.SettleNote[] settleNotes) {
+    public FlowLedger(int[] edgeMovedMb, SettleNote[] settleNotes) {
         this.edgeMovedMb = edgeMovedMb;
         this.settleNotes = settleNotes;
     }
@@ -42,7 +41,7 @@ public final class FlowLedger {
      * is written once; an entry left null means the executor never reached that edge at all (a
      * solution built for a dump and never executed reads null throughout).
      */
-    void note(Edge edge, Solution.SettleNote note) {
+    void note(Edge edge, SettleNote note) {
         settleNotes[edge.index()] = note;
     }
 
@@ -53,7 +52,7 @@ public final class FlowLedger {
     public int[] edgeMovedMb() { return edgeMovedMb; }
 
     /** Per edge, the settle path that examined it this tick; null where the executor never got to it. */
-    public Solution.SettleNote[] settleNotes() { return settleNotes; }
+    public SettleNote[] settleNotes() { return settleNotes; }
 
     /** Whether any fluid moved at all this tick, brigade or settle. */
     public boolean movedAny() { return movedAny; }

@@ -1,31 +1,24 @@
 package de.devin.pipesnphysics.engine;
 
-import de.devin.pipesnphysics.PipesNPhysicsConfig;
-import de.devin.pipesnphysics.api.EndpointApi;
-import de.devin.pipesnphysics.compat.SableCompat;
 import de.devin.pipesnphysics.engine.TransferPlanner.TransferPlan;
-import de.devin.pipesnphysics.engine.boundary.BoundaryColumn;
-import de.devin.pipesnphysics.engine.boundary.HandlerRoles;
-import de.devin.pipesnphysics.engine.graph.Edge;
-import de.devin.pipesnphysics.engine.graph.Graph;
-import de.devin.pipesnphysics.engine.graph.Node;
-import de.devin.pipesnphysics.engine.graph.PipeGeometry;
+import de.devin.pipesnphysics.engine.core.Cell;
+import de.devin.pipesnphysics.engine.core.Edge;
+import de.devin.pipesnphysics.engine.core.Graph;
+import de.devin.pipesnphysics.engine.core.Node;
+import de.devin.pipesnphysics.engine.core.Parcel;
+import de.devin.pipesnphysics.engine.core.PipeGeometry;
+import de.devin.pipesnphysics.engine.flow.EngineParams;
+import de.devin.pipesnphysics.engine.flow.FlowSite;
+import de.devin.pipesnphysics.engine.flow.Vessel;
+import de.devin.pipesnphysics.engine.solve.NetworkSolver;
 import de.devin.pipesnphysics.engine.solve.NetworkSolver.BranchSpec;
 import de.devin.pipesnphysics.engine.solve.NetworkSolver.NodeSpec;
-import de.devin.pipesnphysics.engine.solve.NetworkSolver;
 import de.devin.pipesnphysics.engine.solve.UnionFind;
-import de.devin.pipesnphysics.engine.store.PipeGates;
-import de.devin.pipesnphysics.engine.store.PipeWindow;
-import net.minecraft.core.BlockPos;
-import net.minecraft.world.level.Level;
-import net.neoforged.neoforge.fluids.FluidStack;
-import net.neoforged.neoforge.fluids.FluidType;
-import net.neoforged.neoforge.fluids.capability.IFluidHandler;
-import net.neoforged.neoforge.fluids.capability.IFluidHandler.FluidAction;
 
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -50,17 +43,18 @@ final class FluidPass {
     /** Below this fully-open flow (mB/t) a throttled run has nothing worth governing. */
     private static final double GOVERNOR_MIN_FLOW = 0.05;
 
-    private final Level level;
     private final Graph graph;
-    private final FlowSolver.Columns columns;
-    private final Map<Integer, FlowSolver.PumpState> pumps;
-    private final Map<Integer, FlowSolver.EdgeStatics> edgeStatics;
-    private final FluidStack sample;
+    private final FlowSite site;
+    private final EngineParams params;
+    private final FluidSolve.Columns columns;
+    private final Map<Integer, PumpState> pumps;
+    private final Map<Integer, EdgeStatics> edgeStatics;
+    private final Parcel sample;
     private final boolean gas;
     private final double conductancePerTile;
     private final double fittingLength;
-    private final Set<BlockPos> claimedEmpties;
-    private final FlowSolver.GroupResults results;
+    private final Set<Vessel> claimedEmpties;
+    private final FluidSolve.GroupResults results;
 
     // Working state built by run(): the solver-node mapping, the participating columns, and the
     // assembled branches with their metadata. The branch list is replaced by the governor's
@@ -68,8 +62,8 @@ final class FluidPass {
     private final int[] solverIndex;
     private final List<NodeSpec> nodeSpecs = new ArrayList<>();
     private final List<Boolean> canSupply = new ArrayList<>();
-    private final List<BoundaryColumn> participants = new ArrayList<>();
-    private final Map<BoundaryColumn, Integer> columnIndex = new HashMap<>();
+    private final List<Vessel> participants = new ArrayList<>();
+    private final Map<Vessel, Integer> columnIndex = new IdentityHashMap<>();
     private final Map<Long, Integer> gateEdgeIndex = new HashMap<>();
     private final List<BranchMeta> meta = new ArrayList<>();
     private List<BranchSpec> branches = new ArrayList<>();
@@ -84,29 +78,26 @@ final class FluidPass {
      * demands (0 when none) — a branch the solver then backflow-blocks was stopped by that check
      * valve, and the display says so.
      */
-    record BranchMeta(int edgeIndex, BoundaryColumn columnA, BoundaryColumn columnB,
+    record BranchMeta(int edgeIndex, Vessel columnA, Vessel columnB,
                       double lipA, double lipB,
                       int driveNode, double driveHead, double driveInternalConductance,
                       double throttle, int gateSign) {}
 
-    FluidPass(Level level, Graph graph, FlowSolver.Columns columns,
-              Map<Integer, FlowSolver.PumpState> pumps,
-              Map<Integer, FlowSolver.EdgeStatics> edgeStatics, FluidStack sample,
-              Set<BlockPos> claimedEmpties, FlowSolver.GroupResults results) {
-        this.level = level;
-        this.graph = graph;
-        this.columns = columns;
-        this.pumps = pumps;
-        this.edgeStatics = edgeStatics;
+    FluidPass(FluidSolve.Input input, Parcel sample, Set<Vessel> claimedEmpties,
+              FluidSolve.GroupResults results) {
+        this.graph = input.graph();
+        this.site = input.site();
+        this.params = input.params();
+        this.columns = input.columns();
+        this.pumps = input.pumps();
+        this.edgeStatics = input.statics();
         this.sample = sample;
         this.claimedEmpties = claimedEmpties;
         this.results = results;
-
-        FluidType type = sample.getFluid().getFluidType();
-        this.gas = type.isLighterThanAir();
-        double viscosityScale = 1000.0 / FlowSolver.effectiveViscosity(level, sample);
-        this.conductancePerTile = PipesNPhysicsConfig.PIPE_CONDUCTANCE.get() * viscosityScale;
-        this.fittingLength = PipesNPhysicsConfig.PIPE_FITTING_LENGTH.get();
+        this.gas = sample.lighterThanAir();
+        double viscosityScale = 1000.0 / input.viscosity().applyAsDouble(sample.kind());
+        this.conductancePerTile = params.pipeConductance() * viscosityScale;
+        this.fittingLength = params.fittingLength();
         this.solverIndex = new int[graph.nodes().size()];
         Arrays.fill(solverIndex, -1);
     }
@@ -132,8 +123,8 @@ final class FluidPass {
         boolean active = recordBranchResults(result, island);
         recordPass(result);
 
-        TransferPlan plan = new TransferPlanner(level, sample, gas, branches, meta, result, island,
-                claimedEmpties).plan(participants, columnIndex, results.transfers);
+        TransferPlan plan = new TransferPlanner(sample, gas, params.maxFlowPerEndpoint(), branches, meta,
+                result, island, claimedEmpties).plan(participants, columnIndex, results.transfers);
         classifyStalls(result, plan);
         return active;
     }
@@ -149,14 +140,14 @@ final class FluidPass {
      * dead end.
      */
     private boolean collectParticipants() {
-        for (BoundaryColumn column : columns.distinct()) {
+        for (Vessel column : columns.distinct()) {
             if (!participates(column)) continue;
             int index = nodeSpecs.size();
             nodeSpecs.add(columnSpec(column));
             canSupply.add(!column.isEmpty());
             participants.add(column);
             columnIndex.put(column, index);
-            for (int member : column.memberNodes()) solverIndex[member] = index;
+            for (int member : columns.memberNodes(column)) solverIndex[member] = index;
         }
         return !participants.isEmpty();
     }
@@ -202,35 +193,24 @@ final class FluidPass {
      * mid-recipe never refills a drained ingredient until BOTH run dry, since each fluid walls
      * the other's pass — the "basin only refills once empty" bug.
      */
-    private boolean participates(BoundaryColumn column) {
-        IFluidHandler cap = column.handler(level);
-        // An addon may veto an endpoint for one fluid (a machine whose tank is only a valid target
-        // under conditions the engine cannot see) — the supported hook, so nothing has to mixin
-        // into this method. Asked after the handler resolve, which an open end depends on for its
-        // per-tick management. Reservoir asks the same veto, so the settle honors it too.
-        if (!EndpointApi.allows(level, column.identity(), sample)) return false;
-        // An open end is decided from engine state, NEVER by probing the capability with
-        // fill/drain(SIMULATE): those MUTATE the world — Create's OpenEndedPipe wipes a differing
-        // buffered fluid and runs the spill-collision reaction (a lake block turning to stone)
-        // BEFORE their own simulate guard, so a foreign fluid's pass corrupts the mouth. The handler
-        // is still resolved above for its side effects (it populates the open-end cache and drives
-        // manageSource, which apply() depends on) — that is normal per-tick management, not a probe.
-        // An intake mouth gives only its own fluid; an empty outlet accepts any unclaimed pass
-        // fluid and VENTS what it cannot place, exactly like Create's own mouth (deliberate:
-        // the disposal gate that walled undisposable fluids was reverted by owner decision).
+    private boolean participates(Vessel column) {
+        // Resolve first, for every column, open ends included: resolving a mouth's handler is what
+        // registers its Create open-end pipe, whose spill and intake buffers must outlive the tick.
+        boolean present = column.present();
+        if (!column.allows(sample)) return false;
         if (column.isOpenEnd()) {
             if (column.isInfiniteSource()) {
-                return FluidStack.isSameFluidSameComponents(column.contents(), sample);
+                return Parcel.same(column.contents(), sample);
             }
-            return !claimedEmpties.contains(column.identity());
+            return !claimedEmpties.contains(column);
         }
-        if (cap == null) return false;
+        if (!present) return false;
         if (!column.isEmpty()) {
-            return !BoundaryColumn.drainMatching(cap, sample.copyWithAmount(1), FluidAction.SIMULATE).isEmpty()
-                    || cap.fill(sample.copyWithAmount(1), FluidAction.SIMULATE) > 0;
+            return !column.drain(sample.withAmount(1), true).isEmpty()
+                    || column.fill(sample.withAmount(1), true) > 0;
         }
-        if (claimedEmpties.contains(column.identity())) return false;
-        return cap.fill(sample.copyWithAmount(1), FluidAction.SIMULATE) > 0;
+        if (claimedEmpties.contains(column)) return false;
+        return column.fill(sample.withAmount(1), true) > 0;
     }
 
     /**
@@ -241,26 +221,23 @@ final class FluidPass {
      * static wall in branch assembly (its lip-contradiction early-return is load-bearing for the
      * drained-riser recede), so the floor is left unbounded. Boundaries (open ends, pulleys) keep
      * their own one-way rules and are fully unbounded. The ceiling goes through {@link
-     * NetworkSolver#surfaceHead} with the same fill scale as {@link BoundaryColumn#head}, so a gas
+     * NetworkSolver#surfaceHead} with the same fill scale as {@link Vessel#head}, so a gas
      * column (head rises with fill) still reads full at its top.
      */
-    private NodeSpec columnSpec(BoundaryColumn column) {
+    private NodeSpec columnSpec(Vessel column) {
         double head = column.head(gas);
         if (!column.isFiniteReservoir()) return new NodeSpec(column.capacitance(), head);
-        double span = column.heightBlocks() * column.fillScale();
-        double ceiling = NetworkSolver.surfaceHead(column.baseY(), column.baseY() + span, span, gas);
-        // The crest-gating potential seeds from the DRAW surface (a Create tank draws its fluid
-        // inset, ABOVE the liquid surface at low fills; an open bowl gives from any level), so the
-        // weir gate agrees with what the column may give — like the draw lip. The solved head
-        // stays the liquid surface.
-        double reach = gas ? head : column.drawSurface();
-        return new NodeSpec(column.capacitance(), head, Double.NEGATIVE_INFINITY, ceiling, reach);
+        // The crest-gating potential seeds from the DRAW surface: the head itself for a tank (both are
+        // the rendered surface now), the column TOP for an open bowl, which may give from any level —
+        // so the weir gate agrees with what the column may give, like the draw lip.
+        double reach = gas ? head : column.drawSurface(0);
+        return new NodeSpec(column.capacitance(), head, Double.NEGATIVE_INFINITY, column.fullHead(gas), reach);
     }
 
     // ------------------------------------------------------------------ branch assembly
 
     private void assembleBranch(Edge edge) {
-        FlowSolver.EdgeStatics statics = edgeStatics.get(edge.index());
+        EdgeStatics statics = edgeStatics.get(edge.index());
         int solverA = solverNodeFor(edge, edge.a());
         int solverB = solverNodeFor(edge, edge.b());
         if (solverA < 0 || solverB < 0 || solverA == solverB) return;
@@ -321,7 +298,7 @@ final class FluidPass {
             // conductance cap. Two check valves facing each other wall the run outright.
             Node endNode = graph.node(nodeIndex);
             if (endNode.isOneWayGate()) {
-                BlockPos toward = PipeGeometry.adjacentCell(graph, edge, nodeIndex);
+                Cell toward = PipeGeometry.adjacentCell(graph, edge, nodeIndex);
                 int wanted = toward.equals(endNode.pos().relative(endNode.gateFlow()))
                         ? outSign : -outSign;
                 gateSign = combineSign(gateSign, wanted);
@@ -333,7 +310,7 @@ final class FluidPass {
                 }
             }
 
-            FlowSolver.PumpState pump = pumps.get(nodeIndex);
+            PumpState pump = pumps.get(nodeIndex);
             if (pump == null) continue;
             if (!pump.open()) {
                 results.blockedEdges.add(edge.index());
@@ -342,7 +319,7 @@ final class FluidPass {
             }
 
             Node pumpNode = graph.node(nodeIndex);
-            BlockPos toward = PipeGeometry.adjacentCell(graph, edge, nodeIndex);
+            Cell toward = PipeGeometry.adjacentCell(graph, edge, nodeIndex);
 
             if (toward.equals(pumpNode.pos().relative(pump.pushSide()))) {
                 // A TURBINE arrives here with a NEGATIVE head: same flank, same one-way sign, but
@@ -358,7 +335,7 @@ final class FluidPass {
                     driveHead = pump.head();
                     driveInternalConductance = pump.internalConductance();
                 }
-            } else if (toward.equals(pumpNode.pos().relative(pump.pushSide().getOpposite()))) {
+            } else if (toward.equals(pumpNode.pos().relative(pump.pushSide().opposite()))) {
                 allowedSign = combineSign(allowedSign, -outSign);
                 // Only a DRIVEN pump sucks: a turbine is gravity-fed, so the tank feeding it keeps
                 // its ordinary draw lip rather than being drained from under the opening.
@@ -387,8 +364,8 @@ final class FluidPass {
         double crestPos = 0;
         boolean crestWet = true;
 
-        BoundaryColumn columnA = columns.byNode(edge.a());
-        BoundaryColumn columnB = columns.byNode(edge.b());
+        Vessel columnA = columns.byNode(edge.a());
+        Vessel columnB = columns.byNode(edge.b());
 
         // A column with nothing in it can only receive — without this, the solver would model an
         // empty reservoir as a fluid source and distort the heads. This stays a STATIC wall (not the
@@ -405,12 +382,10 @@ final class FluidPass {
         // INTO it, exactly like an empty column. Its own logic sources/moves the fluid, so treating it
         // as a two-way capacitor would fight it. Only finite reservoirs carry this role (open ends and
         // pulleys keep their own one-way rules), which also skips the tag lookup for those.
-        if (columnA != null && columnA.isFiniteReservoir()
-                && HandlerRoles.isReceiveOnly(level, columnA.accessPos())) {
+        if (columnA != null && columnA.isFiniteReservoir() && columnA.receiveOnly()) {
             allowedSign = combineSign(allowedSign, -1);
         }
-        if (columnB != null && columnB.isFiniteReservoir()
-                && HandlerRoles.isReceiveOnly(level, columnB.accessPos())) {
+        if (columnB != null && columnB.isFiniteReservoir() && columnB.receiveOnly()) {
             allowedSign = combineSign(allowedSign, +1);
         }
 
@@ -430,7 +405,7 @@ final class FluidPass {
             return;
         }
 
-        // The DRAW LIP runs in BOTH frames (see PipeWindow.drawLipY / BoundaryColumn.drawHead): a
+        // The DRAW LIP runs in BOTH frames (see PipeWindow.drawLipY / Vessel.drawHead): a
         // buoyant column reaches an opening by sinking to it, and without the mirrored gate the
         // solve drained a gas vessel through an opening its gas never touched while the settle,
         // which does read the mirrored geometry, poured it right back — an every-tick grind.
@@ -438,9 +413,9 @@ final class FluidPass {
         // waterline (a dip tube), so pumpDrainAnyLevel exempts that column from the draw lip: no
         // give-only wall here, and a bottomless lip (−inf) below so lipDrainCap never settles the
         // tank at the opening. The suction limit (crest gate) still bounds the lift.
-        boolean drainAny = PipesNPhysicsConfig.PUMP_DRAIN_ANY_LEVEL.get();
+        boolean drainAny = params.pumpDrainAnyLevel();
         if (columnA != null) {
-            BlockPos opening = PipeGeometry.adjacentCell(graph, edge, edge.a());
+            Cell opening = PipeGeometry.adjacentCell(graph, edge, edge.a());
             if (drainAny && pumpPullsA) {
                 lipA = Double.NEGATIVE_INFINITY;
             } else {
@@ -451,7 +426,7 @@ final class FluidPass {
             }
         }
         if (columnB != null) {
-            BlockPos opening = PipeGeometry.adjacentCell(graph, edge, edge.b());
+            Cell opening = PipeGeometry.adjacentCell(graph, edge, edge.b());
             if (drainAny && pumpPullsB) {
                 lipB = Double.NEGATIVE_INFINITY;
             } else {
@@ -495,7 +470,7 @@ final class FluidPass {
         // A pump SUCKS far more weakly than it pushes: a running pump pulling across this edge may
         // establish through its own dry riser on a fraction of its head (§3), and no further — a
         // supply deeper than that still has to be primed once by hand. Unpumped runs get nothing.
-        double primeAllowance = FlowSolver.pumpPrimeAllowance(pullHead);
+        double primeAllowance = params.pumpPrimeAllowance(pullHead);
         branches.add(new BranchSpec(solverA, solverB, conductance, emf, allowedSign,
                 crestHeight, crestFloor, crestPos, crestWet, primeAllowance));
         meta.add(new BranchMeta(edge.index(), columnA, columnB, lipA, lipB,
@@ -539,13 +514,13 @@ final class FluidPass {
      * through a filter this branch had already refused.
      */
     private boolean runAcceptsFluid(Edge edge) {
-        List<BlockPos> pipes = edge.pipes();
+        List<Cell> pipes = edge.pipes();
         if (pipes.isEmpty()) return true;
         // The END faces are one-sided: only the run's own cells carry a gate here, never the node
         // they open onto (see PipeGates.admits).
-        return PipeGates.admits(level, pipes.getFirst(), graph.node(edge.a()).pos(), sample)
-                && PipeGates.conductsAlong(level, pipes, sample)
-                && PipeGates.admits(level, pipes.getLast(), graph.node(edge.b()).pos(), sample);
+        return site.admits(pipes.getFirst(), graph.node(edge.a()).pos(), sample)
+                && site.conductsAlong(pipes, sample)
+                && site.admits(pipes.getLast(), graph.node(edge.b()).pos(), sample);
     }
 
     /**
@@ -565,11 +540,11 @@ final class FluidPass {
      * engine's own routing. In wire mode (cells store nothing) there is no column to own, so a
      * run is claimed only for the tick, exactly as before.
      */
-    private boolean runCarriesAnotherFluid(Edge edge, FlowSolver.EdgeStatics statics) {
+    private boolean runCarriesAnotherFluid(Edge edge, EdgeStatics statics) {
         if (results.claimedRuns.contains(edge.index())) return true;
-        FluidStack carried = statics.carrying();
+        Parcel carried = statics.carrying();
         if (carried.isEmpty()) return false;
-        return statics.split() || !FluidStack.isSameFluidSameComponents(carried, sample);
+        return statics.split() || !Parcel.same(carried, sample);
     }
 
     /**
@@ -580,8 +555,8 @@ final class FluidPass {
      * the pipe too — what lets a base-level pump move ALL fluid), or anywhere under
      * pumpDrainAnyLevel.
      */
-    private double openingLip(BlockPos opening, boolean pumpPulls) {
-        return PipeWindow.drawLipY(level, opening, pumpPulls, gas);
+    private double openingLip(Cell opening, boolean pumpPulls) {
+        return site.drawLipY(opening, pumpPulls, gas);
     }
 
     /**
@@ -592,17 +567,17 @@ final class FluidPass {
      * higher than the lip, like a lot higher"); an open bowl gives from any level. Open ends are
      * exempt: their opening is inside the fluid by construction (a pipe mouth submerged in a lake).
      */
-    private boolean canDrawFrom(Node handlerNode, BoundaryColumn column, BlockPos opening, double lip) {
+    private boolean canDrawFrom(Node handlerNode, Vessel column, Cell opening, double lip) {
         if (column.isOpenEnd() || column.isInfiniteSource()) return true;
         // Wall one millibucket early: drains are integer mB and the lip cap zeroes fractionally
         // at the lip, so a surface resting less than 1 mB above it can never actually give — an
         // open gate there is a PERMANENT phantom flow (solved q, SOURCE_DRY stall, scrolling
         // pipes, nothing moving) at exactly the equilibrium every gravity drain ends on.
         double oneMb = 1.0 / Math.max(column.capacitance(), 1);
-        if (column.drawHead(gas) <= lip + oneMb) return false;
+        if (column.drawHead(gas, 0) <= lip + oneMb) return false;
         // The tilt check is a LIQUID geometry question (can the pool still reach the pipe as the
         // hull rolls); a buoyant pocket rides the ceiling instead, so it is left to the mirrored lip.
-        return gas || SableCompat.canFluidReachPipe(level, handlerNode.pos(), opening, column.fillFraction());
+        return gas || site.fluidReachesPipe(handlerNode.pos(), opening, column.fillFraction());
     }
 
     // ------------------------------------------------------------------ governed solve
@@ -626,7 +601,7 @@ final class FluidPass {
      * tightest one governs. Only networks that actually hold a part-closed valve pay the extra solves.
      */
     private Governed governedSolve() {
-        double suctionLimit = PipesNPhysicsConfig.SUCTION_LIMIT.get();
+        double suctionLimit = params.suctionLimit();
         int branchCount = branches.size();
         boolean anyThrottled = false;
         for (int b = 0; b < branchCount; b++) {
@@ -702,7 +677,7 @@ final class FluidPass {
             int edgeIndex = meta.get(b).edgeIndex();
             double flow = result.flows()[b];
             results.edgeFlow[edgeIndex] += flow;
-            active |= Math.abs(flow) > FlowSolver.ACTIVE_FLOW_EPS;
+            active |= Math.abs(flow) > FluidSolve.ACTIVE_FLOW_EPS;
 
             // A pump driving out toward a shut gate HOLDS its column up to it — but only if its
             // island has a supply (see above). No flow crosses the gate; the head doesn't reset.
@@ -759,7 +734,7 @@ final class FluidPass {
                 results.stalledEdges.add(edgeIndex);
                 results.edgeReasons.putIfAbsent(edgeIndex, Solution.Reason.SINK_FULL);
             }
-            if (Math.abs(flow) > Math.max(FlowSolver.ACTIVE_FLOW_EPS, results.strongestEdgeFlow[edgeIndex])) {
+            if (Math.abs(flow) > Math.max(FluidSolve.ACTIVE_FLOW_EPS, results.strongestEdgeFlow[edgeIndex])) {
                 results.strongestEdgeFlow[edgeIndex] = Math.abs(flow);
                 results.edgeFluids.put(edgeIndex, sample);
             }
@@ -768,10 +743,6 @@ final class FluidPass {
         }
         return active;
     }
-
-
-
-
 
     /** The brigade executes this pass's flows through the pipes' stored volume at apply time. */
     private void recordPass(NetworkSolver.Result result) {
@@ -830,7 +801,7 @@ final class FluidPass {
         if (branchMeta.driveNode() < 0 || !branchActive) return;
         double emf = branchMeta.driveHead();
         double drivenFlow = Math.abs(flow);
-        if (emf <= 1e-6 || branchConductance <= 1e-9 || drivenFlow <= FlowSolver.ACTIVE_FLOW_EPS) return;
+        if (emf <= 1e-6 || branchConductance <= 1e-9 || drivenFlow <= FluidSolve.ACTIVE_FLOW_EPS) return;
         double against = emf - drivenFlow / branchConductance;
         double friction = Math.max(0, Math.min(1, branchConductance / branchMeta.driveInternalConductance()));
         Solution.PumpLoad load = new Solution.PumpLoad(emf, against, friction, drivenFlow);

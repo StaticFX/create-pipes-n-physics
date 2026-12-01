@@ -1,10 +1,10 @@
 package de.devin.pipesnphysics.engine;
 
-import de.devin.pipesnphysics.engine.graph.Graph;
-import de.devin.pipesnphysics.engine.graph.Node;
+import de.devin.pipesnphysics.engine.core.Graph;
+import de.devin.pipesnphysics.engine.core.Node;
+import de.devin.pipesnphysics.engine.solve.NetworkSolver;
 import de.devin.pipesnphysics.engine.solve.NetworkSolver.BranchSpec;
 import de.devin.pipesnphysics.engine.solve.NetworkSolver.NodeSpec;
-import de.devin.pipesnphysics.engine.solve.NetworkSolver;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -62,7 +62,7 @@ final class DisplayFields {
     }
 
     /** Compute all three fields and write them into the pass accumulators. */
-    void writeInto(FlowSolver.GroupResults results) {
+    void writeInto(FluidSolve.GroupResults results) {
         spreadDisplayHeads();
         spreadCeilings();
         relaxBoostAhead();
@@ -112,7 +112,7 @@ final class DisplayFields {
                 if (!spreadsFrom(b, fromA)) continue;
                 int other = fromA ? branch.b() : branch.a();
                 if (known[other]) continue;
-                display[other] = Math.abs(result.flows()[b]) > FlowSolver.FLOW_TOLERANCE
+                display[other] = Math.abs(result.flows()[b]) > FluidSolve.FLOW_TOLERANCE
                         ? result.heads()[other]
                         : display[current];
                 known[other] = true;
@@ -231,7 +231,7 @@ final class DisplayFields {
     }
 
     /** Publish per graph node, keeping the strongest ceiling (and its anchor) across fluid passes. */
-    private void writeOut(FlowSolver.GroupResults results) {
+    private void writeOut(FluidSolve.GroupResults results) {
         for (Node node : graph.nodes()) {
             int index = solverIndex[node.index()];
             if (index < 0) continue;

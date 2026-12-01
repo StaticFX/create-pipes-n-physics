@@ -1,5 +1,6 @@
 package de.devin.pipesnphysics.client;
 
+import de.devin.pipesnphysics.guard.FeatureGuard;
 import de.devin.pipesnphysics.PipesNPhysics;
 import de.devin.pipesnphysics.client.render.PipeFluidRenderer;
 import de.devin.pipesnphysics.engine.net.PipeStatusClient;
@@ -45,6 +46,7 @@ public final class ClientCleanupHandler {
     }
 
     private static void clearAll() {
+        FeatureGuard.reset();
         PumpRangeClient.clear();
         PumpRangeRenderer.clear();
         PipeStatusClient.clear();

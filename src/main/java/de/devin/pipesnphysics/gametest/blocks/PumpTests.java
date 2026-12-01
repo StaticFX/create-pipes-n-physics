@@ -1,5 +1,7 @@
 package de.devin.pipesnphysics.gametest.blocks;
 
+import de.devin.pipesnphysics.engine.bridge.CoreGraphs;
+import de.devin.pipesnphysics.engine.flow.SettleNote;
 import com.simibubi.create.AllBlocks;
 import com.simibubi.create.content.fluids.FluidPropagator;
 import com.simibubi.create.content.fluids.FluidTransportBehaviour;
@@ -169,7 +171,7 @@ public class PumpTests {
                 return;
             }
 
-            Solution idle = Solution.idle(g);
+            Solution idle = Solution.idle(CoreGraphs.of(g));
             int armed = EngineTickHandler.recheckTicks(idle, true);
             int settled = EngineTickHandler.recheckTicks(idle, false);
             if (armed >= settled) {
@@ -183,6 +185,83 @@ public class PumpTests {
             }
             helper.succeed();
         });
+    }
+
+    /**
+     * A running pump puts Create-format pressure back on the pipe faces that open onto its two tanks
+     * — and on NO face between two pipes. Mods that ask "is a pump driving me" read exactly those
+     * faces (Loconautics' hose winch refuses every fill without it, issue #93), while a bare interior
+     * keeps any reimplemented Create transport inert: a flow could start in the end cell and nowhere
+     * else. Suction-side end carries it as INBOUND, push side as OUTBOUND, at the pump's RPM.
+     *
+     * Mutation check: drop the {@code EndpointPressure.publish} call from the engine tick and both
+     * end faces read zero.
+     */
+    @GameTest(template = "common/single_pump", templateNamespace = PipesNPhysics.ID, timeoutTicks = 200)
+    public static void runningPumpPublishesPressureOnlyAtItsEndpoints(GameTestHelper helper) {
+        assertEndpointPressure(helper, Fluids.WATER);
+    }
+
+    /**
+     * The gas twin: a gas head is buoyancy, not elevation, so the reach walk that gates a liquid
+     * network refuses gas outright — the end faces are pressurized by topology instead. Skips
+     * without a lighter-than-air fluid in the runtime.
+     *
+     * Mutation check: drop the gas branch from {@code EndpointPressure.publish} and both end faces
+     * read zero.
+     */
+    @GameTest(template = "common/single_pump", templateNamespace = PipesNPhysics.ID, timeoutTicks = 200)
+    public static void gasPumpPublishesPressureAtItsEndpointsToo(GameTestHelper helper) {
+        Fluid gas = lighterThanAirFluid();
+        if (gas == null) {
+            helper.succeed();
+            return;
+        }
+        assertEndpointPressure(helper, gas);
+    }
+
+    private static void assertEndpointPressure(GameTestHelper helper, Fluid fluid) {
+        helper.runAfterDelay(10, () -> { // let the kinetics spin the pump up and settle its FACING
+            BlockPos pumpRel = new BlockPos(2, 1, 1);
+            Direction push = helper.getBlockState(pumpRel).getValue(PumpBlock.FACING);
+            drain(helper, pumpRel.relative(push.getOpposite(), 2));
+            drain(helper, pumpRel.relative(push, 2));
+            fillFluid(helper, pumpRel.relative(push.getOpposite(), 2), fluid, 8000);
+            helper.runAfterDelay(40, () -> {
+                float rpm = (float) Pumps.strength(helper.getLevel(), helper.absolutePos(pumpRel));
+                PipeConnection pushEnd = connection(helper, pumpRel.relative(push), push);
+                PipeConnection pullEnd = connection(helper, pumpRel.relative(push.getOpposite()), push.getOpposite());
+                PipeConnection pushInner = connection(helper, pumpRel.relative(push), push.getOpposite());
+                PipeConnection pullInner = connection(helper, pumpRel.relative(push.getOpposite()), push);
+                if (pushEnd == null || pullEnd == null || pushInner == null || pullInner == null) {
+                    helper.fail("rig pipes are missing a connection");
+                    return;
+                }
+                if (rpm < 1 || Math.abs(pushEnd.getPressure().getSecond() - rpm) > 0.01f
+                        || pushEnd.getPressure().getFirst() != 0) {
+                    helper.fail("push-side end face should carry outbound " + rpm + ", has "
+                            + pushEnd.getPressure());
+                    return;
+                }
+                if (Math.abs(pullEnd.getPressure().getFirst() - rpm) > 0.01f
+                        || pullEnd.getPressure().getSecond() != 0) {
+                    helper.fail("suction-side end face should carry inbound " + rpm + ", has "
+                            + pullEnd.getPressure());
+                    return;
+                }
+                if (pushInner.hasPressure() || pullInner.hasPressure()) {
+                    helper.fail("a face between pipe and pump carries pressure: push " + pushInner.getPressure()
+                            + ", pull " + pullInner.getPressure());
+                    return;
+                }
+                helper.succeed();
+            });
+        });
+    }
+
+    private static PipeConnection connection(GameTestHelper helper, BlockPos rel, Direction side) {
+        FluidTransportBehaviour pipe = FluidPropagator.getPipe(helper.getLevel(), helper.absolutePos(rel));
+        return pipe == null ? null : pipe.getConnection(side);
     }
 
     /**
@@ -851,8 +930,8 @@ public class PumpTests {
                         + dump(helper, outlet));
                 return;
             }
-            Solution.SettleNote note = dry.settleNotes()[run.index()];
-            if (note != Solution.SettleNote.NO_DATUM) {
+            SettleNote note = dry.settleNotes()[run.index()];
+            if (note != SettleNote.NO_DATUM) {
                 helper.fail("the outlet run of a bone-dry rig was noted " + note + " — with no"
                         + " endpoint holding fluid neither end can offer a resting line, and the"
                         + " dump must say so or a skipped run reads exactly like a settled one");
@@ -1137,7 +1216,9 @@ public class PumpTests {
     }
 
     /**
-     * Under the engine a PIPE carries no Create pressure; only a pump's own flanks do, because that
+     * Under the engine a PIPE carries no Create pressure of its own — the faces between two pipes are
+     * always bare, and an end face carries only what the engine itself publishes there
+     * ({@code EndpointPressure}); only a pump's own flanks keep what they publish, because that
      * is how a pump states its strength and how the engine reads another mod's (§2). The reason is
      * the other half of the CROWNS story: a foreign pump keeps distributing pressure down its run
      * from its own tick, and that pressure is exactly what a peer which reimplements the pipe tick
@@ -1155,10 +1236,19 @@ public class PumpTests {
         });
 
         helper.runAtTickTime(10, () -> {
-            float onPipe = pressureAt(helper, pipe);
-            if (onPipe != 0) {
-                helper.fail("a pipe still carries " + onPipe + " of Create pressure — a peer that"
+            // The face toward the pump lies between two pipe cells: nothing may stand there.
+            float inner = faceAt(helper, pipe, Direction.EAST);
+            if (inner != 0) {
+                helper.fail("a pipe still carries " + inner + " of Create pressure — a peer that"
                         + " reimplements the pipe tick would transport fluid on it");
+                return;
+            }
+            // The face onto the tank is an endpoint: it carries the engine's own pressure or none,
+            // never the 64 a neighbour wrote there.
+            float rpm = (float) Pumps.strength(helper.getLevel(), helper.absolutePos(pump));
+            float end = faceAt(helper, pipe, Direction.WEST);
+            if (end != 0 && Math.abs(end - rpm) > 0.01f) {
+                helper.fail("the end face kept a neighbour's " + end + " instead of the engine's " + rpm);
                 return;
             }
             if (pressureAt(helper, pump) <= 0) {
@@ -1168,6 +1258,13 @@ public class PumpTests {
             }
             helper.succeed();
         });
+    }
+
+    /** The strongest pressure standing on one face of a cell, in Create's own units. */
+    private static float faceAt(GameTestHelper helper, BlockPos rel, Direction side) {
+        PipeConnection connection = connection(helper, rel, side);
+        return connection == null ? 0
+                : Math.max(connection.getPressure().getFirst(), connection.getPressure().getSecond());
     }
 
     /** The strongest pressure standing on a cell's connections, in Create's own units. */

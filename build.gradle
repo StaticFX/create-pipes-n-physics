@@ -36,6 +36,22 @@ base {
 
 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
 
+// The engine CORE: pure Java with NO Minecraft, NeoForge or Create on its compile classpath, so the
+// compiler — not convention — keeps the hydraulics free of the game, and every part of it can be
+// unit-tested (and property-tested over thousands of random networks) without booting a server.
+// It ships inside the mod jar; the main source set adapts the world onto it.
+sourceSets {
+    core
+    main {
+        compileClasspath += core.output
+        runtimeClasspath += core.output
+    }
+    test {
+        compileClasspath += core.output
+        runtimeClasspath += core.output
+    }
+}
+
 neoForge {
     version = project.neo_version
 
@@ -82,6 +98,7 @@ neoForge {
     mods {
         "${mod_id}" {
             sourceSet(sourceSets.main)
+            sourceSet(sourceSets.core)
         }
     }
 }
@@ -118,6 +135,13 @@ dependencies {
 
 test {
     useJUnitPlatform()
+    // Property sweeps size themselves from -Dsettle.cases=N on the Gradle command line.
+    systemProperties System.getProperties().findAll { it.key.toString().startsWith('settle.') }
+}
+
+// The core is part of the mod: package it into the same jar.
+tasks.named('jar') {
+    from sourceSets.core.output
 }
 
 // Template variable substitution for neoforge.mods.toml

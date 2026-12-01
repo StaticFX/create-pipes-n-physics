@@ -1,12 +1,11 @@
 package de.devin.pipesnphysics.engine.flow;
 
-import de.devin.pipesnphysics.PipesNPhysics;
-import de.devin.pipesnphysics.engine.graph.Edge;
-import de.devin.pipesnphysics.engine.graph.PipeGeometry;
-import de.devin.pipesnphysics.engine.store.PipeStore;
-import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
-import net.neoforged.neoforge.fluids.FluidStack;
+import de.devin.pipesnphysics.engine.core.Cell;
+import de.devin.pipesnphysics.engine.core.CoreLog;
+import de.devin.pipesnphysics.engine.core.CellStore;
+import de.devin.pipesnphysics.engine.core.Edge;
+import de.devin.pipesnphysics.engine.core.Parcel;
+import de.devin.pipesnphysics.engine.core.PipeGeometry;
 
 import java.util.List;
 import java.util.Set;
@@ -29,14 +28,14 @@ final class FlowingRun {
     private final BrigadePass pass;
     private final FlowNetwork network;
     final Edge edge;
-    private final FluidStack fluid;
+    private final Parcel fluid;
     /** The solved rate: the most any single boundary of this run moves this tick, in mB. */
     private final int solvedRateMb;
     /** The plug depth this run flows at — what every gate below requires instead of a full cell. */
     private final int flowDepthMb;
     private final boolean flowsAToB;
     /** Cells upstream→downstream; empty when the endpoints touch directly (or cells hold nothing). */
-    private final List<BlockPos> cells;
+    private final List<Cell> cells;
     private int exitBudget;
     /**
      * Whether the whole column has ARRIVED, cached for this pass: every gate on the run asks it and
@@ -45,7 +44,7 @@ final class FlowingRun {
      */
     private Boolean arrived;
 
-    FlowingRun(BrigadePass pass, FlowNetwork network, Edge edge, FluidStack fluid,
+    FlowingRun(BrigadePass pass, FlowNetwork network, Edge edge, Parcel fluid,
                int solvedRateMb, boolean flowsAToB) {
         this.pass = pass;
         this.network = network;
@@ -96,10 +95,10 @@ final class FlowingRun {
      * old plug-piston that shoved the resident fluid onward: that delivered it into the wrong sink.)
      */
     private boolean reactToForeignFluid() {
-        for (BlockPos pos : cells) {
-            PipeStore.Store cell = network.cellAt(pos);
+        for (Cell pos : cells) {
+            CellStore cell = network.cellAt(pos);
             if (cell == null || cell.amount() <= 0) continue;
-            if (!FluidStack.isSameFluidSameComponents(cell.fluid(), fluid)) {
+            if (!Parcel.same(cell.fluid(), fluid)) {
                 network.collide(pos, cell.fluid(), fluid);
                 return true;
             }
@@ -119,9 +118,9 @@ final class FlowingRun {
             else deliverFromTail(sink);
             return;
         }
-        PipeStore.Store slot = network.slotAt(downstreamNode());
+        CellStore slot = network.slotAt(downstreamNode());
         if (slot == null) return;
-        BlockPos slotPos = network.graph.node(downstreamNode()).pos();
+        Cell slotPos = network.graph.node(downstreamNode()).pos();
         // Two fluids converging at a junction: this run's fluid meets a different one already pooled
         // in the slot — crossing the streams at the junction cell.
         if (network.collides(slotPos, slot, fluid)) return;
@@ -129,7 +128,7 @@ final class FlowingRun {
             topUpSlotThroughWire(slot);
             return;
         }
-        PipeStore.Store tail = network.cellAt(cells.getLast());
+        CellStore tail = network.cellAt(cells.getLast());
         if (tail != null) {
             int moved = plugMove(tail, slot, exitBudget);
             exitBudget -= moved;
@@ -145,7 +144,7 @@ final class FlowingRun {
      * passes fluid only once at the consumer's flow depth), and the whole line reads solved flow
      * with zero actual.
      */
-    private void topUpSlotThroughWire(PipeStore.Store slot) {
+    private void topUpSlotThroughWire(CellStore slot) {
         int want = Math.min(exitBudget, slot.room(fluid));
         if (want <= 0) return;
         Reservoir source = network.reservoirAt(upstreamNode());
@@ -161,8 +160,8 @@ final class FlowingRun {
     /** Every internal boundary moves at most the solved rate, downstream-first (one step per tick). */
     private void shiftForward() {
         for (int i = cells.size() - 2; i >= 0; i--) {
-            PipeStore.Store from = network.cellAt(cells.get(i));
-            PipeStore.Store to = network.cellAt(cells.get(i + 1));
+            CellStore from = network.cellAt(cells.get(i));
+            CellStore to = network.cellAt(cells.get(i + 1));
             if (from == null || to == null) continue;
             pass.ledger().moved(edge, plugMove(from, to, solvedRateMb));
         }
@@ -171,7 +170,7 @@ final class FlowingRun {
     /** The upstream end: refill the head cell from a source reservoir or through the node. */
     private void intake() {
         if (cells.isEmpty()) return;
-        PipeStore.Store head = network.cellAt(cells.getFirst());
+        CellStore head = network.cellAt(cells.getFirst());
         if (head == null) return;
         int want = Math.min(solvedRateMb, head.room(fluid));
         if (want <= 0) return;
@@ -192,7 +191,7 @@ final class FlowingRun {
      * #columnFullyArrived}) and drains forward.
      */
     private void deliverFromTail(Reservoir sink) {
-        PipeStore.Store tail = network.cellAt(cells.getLast());
+        CellStore tail = network.cellAt(cells.getLast());
         if (tail == null) return;
         boolean arrived = tail.amount() < flowDepthMb && columnFullyArrived();
         if (tail.amount() < flowDepthMb && !arrived) return;
@@ -232,21 +231,21 @@ final class FlowingRun {
      * from a tail cell at this run's flow depth (the column must have arrived, plug flow), or
      * straight through a wire — bounded by the remaining exit budget.
      */
-    int pullFromTail(FluidStack wanted, int amount, Set<Integer> visited) {
+    int pullFromTail(Parcel wanted, int amount, Set<Integer> visited) {
         int budget = Math.min(amount, exitBudget);
         if (budget <= 0) return 0;
         int got;
         if (cells.isEmpty()) {
             got = pass.pullArrivingAt(this, wanted, budget, visited);
         } else {
-            PipeStore.Store tail = network.cellAt(cells.getLast());
+            CellStore tail = network.cellAt(cells.getLast());
             if (tail == null) return 0;
-            if (tail.amount() > 0 && !FluidStack.isSameFluidSameComponents(tail.fluid(), wanted)) {
+            if (tail.amount() > 0 && !Parcel.same(tail.fluid(), wanted)) {
                 return 0;
             }
             boolean arrived = tail.amount() < flowDepthMb && columnFullyArrived();
             if (tail.amount() < flowDepthMb && !arrived) return 0;
-            got = tail.amount() > 0 ? tail.extract(budget).getAmount() : 0;
+            got = tail.amount() > 0 ? tail.extract(budget).amount() : 0;
             // The wire-remnant pull-through: the consumer reaches past the arrived column into
             // the source's last dregs, which a consumers-first tick could never catch in the tail.
             if (arrived && got < budget) {
@@ -297,8 +296,8 @@ final class FlowingRun {
     /** This run's whole stored column, in mB. */
     private int storedMb() {
         int stored = 0;
-        for (BlockPos pos : cells) {
-            PipeStore.Store cell = network.cellAt(pos);
+        for (Cell pos : cells) {
+            CellStore cell = network.cellAt(pos);
             if (cell != null) stored += cell.amount();
         }
         return stored;
@@ -309,17 +308,17 @@ final class FlowingRun {
      * column plus whatever can still reach it. The probe half of {@link #pullFromTail}, used to
      * decide whether a depth gate downstream is waiting for something that will never come.
      */
-    int availableToPass(FluidStack wanted, int want, Set<Integer> visited) {
-        if (!FluidStack.isSameFluidSameComponents(fluid, wanted)) return 0;
+    int availableToPass(Parcel wanted, int want, Set<Integer> visited) {
+        if (!Parcel.same(fluid, wanted)) return 0;
         int stored = storedMb();
         if (stored >= want) return want;
         return stored + pass.arrivingSupply(upstreamNode(), wanted, want - stored, visited);
     }
 
     /** The dual of {@link #pullFromTail}: put refused fluid back into this run's downstream end. */
-    int refundToTail(FluidStack refused, int amount, Set<Integer> visited) {
+    int refundToTail(Parcel refused, int amount, Set<Integer> visited) {
         if (cells.isEmpty()) return pass.refundArrivingAt(upstreamNode(), refused, amount, visited);
-        PipeStore.Store tail = network.cellAt(cells.getLast());
+        CellStore tail = network.cellAt(cells.getLast());
         return tail == null ? 0 : tail.insert(refused, amount);
     }
 
@@ -328,7 +327,7 @@ final class FlowingRun {
      * carries the flow depth. A wet destination (the front itself, or a draining column) moves
      * freely.
      */
-    private int plugMove(PipeStore.Store from, PipeStore.Store to, int amount) {
+    private int plugMove(CellStore from, CellStore to, int amount) {
         // A column that has fully ARRIVED may cross a dry boundary below the depth — otherwise the
         // last sub-depth parcel parks one cell short of the end for good, which is the same
         // deadlock the delivery gate has been relieved of since the arrived-column rule shipped.
@@ -345,23 +344,24 @@ final class FlowingRun {
     private void reinsertLeftover(int leftover) {
         leftover -= pass.refundArrivingAt(upstreamNode(), fluid, leftover, pass.freshVisitSet());
         if (leftover > 0) {
-            PipesNPhysics.LOGGER.warn("Voided {} mB of {} at {} (sink accepted less than simulated)",
-                    leftover, fluid.getFluid(), network.graph.node(upstreamNode()).pos());
+            CoreLog.warn("Voided " + leftover + " mB of " + fluid.kind() + " at "
+                    + network.graph.node(upstreamNode()).pos().toShortString()
+                    + " (sink accepted less than simulated)");
         }
     }
 
     /** Stamp the scroll direction + rate on the wet cells; dry cells ahead of the front stay still. */
     private void stampFlowAnimation() {
         double rate = network.cellCapacity > 0 ? solvedRateMb / (double) network.cellCapacity : 0;
-        BlockPos downstream = network.graph.node(downstreamNode()).pos();
+        Cell downstream = network.graph.node(downstreamNode()).pos();
         for (int i = 0; i < cells.size(); i++) {
-            PipeStore.Store cell = network.cellAt(cells.get(i));
+            CellStore cell = network.cellAt(cells.get(i));
             if (cell == null) continue;
             if (cell.amount() <= 0) {
                 cell.clearFlow();
                 continue;
             }
-            BlockPos next = i < cells.size() - 1 ? cells.get(i + 1) : downstream;
+            Cell next = i < cells.size() - 1 ? cells.get(i + 1) : downstream;
             cell.setFlow(PipeGeometry.between(cells.get(i), next), rate);
         }
     }

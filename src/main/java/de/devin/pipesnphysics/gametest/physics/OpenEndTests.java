@@ -1,5 +1,6 @@
 package de.devin.pipesnphysics.gametest.physics;
 
+import de.devin.pipesnphysics.engine.bridge.CoreGraphs;
 import com.simibubi.create.AllBlocks;
 import com.simibubi.create.AllFluids;
 import com.simibubi.create.content.fluids.FluidPropagator;
@@ -338,13 +339,13 @@ public class OpenEndTests {
             Graph graph = GraphBuilder.build(helper.getLevel(), helper.absolutePos(seed));
             Solution sol = FlowSolver.solve(helper.getLevel(), graph);
             Solution.Transfer fromHive = sol.transfers().stream()
-                    .filter(t -> t.from().equals(helper.absolutePos(hive))).findFirst().orElse(null);
+                    .filter(t -> CoreGraphs.pos(t.from()).equals(helper.absolutePos(hive))).findFirst().orElse(null);
             if (fromHive == null) {
                 helper.fail("open end did not draw honey from the beehive under vacuum");
                 return;
             }
-            if (fromHive.fluid().getAmount() > 250) {
-                helper.fail("intake requested " + fromHive.fluid().getAmount()
+            if (fromHive.fluid().amount() > 250) {
+                helper.fail("intake requested " + fromHive.fluid().amount()
                         + " mB from a 250 mB body — would duplicate fluid");
                 return;
             }
@@ -452,7 +453,7 @@ public class OpenEndTests {
             Graph graph = GraphBuilder.build(helper.getLevel(), helper.absolutePos(seed));
             Solution sol = FlowSolver.solve(helper.getLevel(), graph);
             boolean intake = sol.transfers().stream()
-                    .anyMatch(t -> t.from().equals(helper.absolutePos(source)));
+                    .anyMatch(t -> CoreGraphs.pos(t.from()).equals(helper.absolutePos(source)));
             if (!intake) helper.fail("open end did not draw in a hand-placed water source");
             else helper.succeed();
         });
@@ -478,7 +479,7 @@ public class OpenEndTests {
             helper.setBlock(source, Blocks.WATER.defaultBlockState());
             Solution sol = FlowSolver.solve(helper.getLevel(),
                     GraphBuilder.build(helper.getLevel(), helper.absolutePos(seed)));
-            if (sol.transfers().stream().anyMatch(t -> t.from().equals(helper.absolutePos(source)))) {
+            if (sol.transfers().stream().anyMatch(t -> CoreGraphs.pos(t.from()).equals(helper.absolutePos(source)))) {
                 helper.fail("open end reclaimed a source within the spill cooldown");
             }
         });
@@ -488,7 +489,7 @@ public class OpenEndTests {
             helper.setBlock(source, Blocks.WATER.defaultBlockState());
             Solution sol = FlowSolver.solve(helper.getLevel(),
                     GraphBuilder.build(helper.getLevel(), helper.absolutePos(seed)));
-            if (sol.transfers().stream().noneMatch(t -> t.from().equals(helper.absolutePos(source)))) {
+            if (sol.transfers().stream().noneMatch(t -> CoreGraphs.pos(t.from()).equals(helper.absolutePos(source)))) {
                 helper.fail("intake never resumed after the spill cooldown elapsed");
             } else {
                 helper.succeed();
@@ -587,7 +588,7 @@ public class OpenEndTests {
             Graph graph = GraphBuilder.build(helper.getLevel(), helper.absolutePos(riser));
             Solution sol = FlowSolver.solve(helper.getLevel(), graph);
             boolean intake = sol.transfers().stream()
-                    .anyMatch(t -> t.from().equals(helper.absolutePos(source)));
+                    .anyMatch(t -> CoreGraphs.pos(t.from()).equals(helper.absolutePos(source)));
             if (intake) helper.fail("horizontal open mouth sucked in a water source — it must be spill-only");
             else helper.succeed();
         });
@@ -754,7 +755,7 @@ public class OpenEndTests {
      * despawns forever" by removing the pump from tank-pipe-pump-pipe-tank, then
      * sampling the spilled block over consecutive ticks: present and stable.
      */
-    @GameTest(template = "common/single_pump", templateNamespace = PipesNPhysics.ID, timeoutTicks = 240)
+    @GameTest(template = "common/single_pump", templateNamespace = PipesNPhysics.ID, timeoutTicks = 420)
     public static void openEndSpillDoesNotFlicker(GameTestHelper helper) {
         BlockPos source = new BlockPos(0, 1, 1);
         BlockPos gap = new BlockPos(2, 1, 1); // the pump's spot, soon to be a broken gap
@@ -768,10 +769,12 @@ public class OpenEndTests {
         boolean[] present = new boolean[16];
         for (int i = 0; i < 16; i++) {
             int idx = i;
-            helper.runAfterDelay(180 + i, () ->
+            // From tick 380: a tank headed at its cavity surface drains toward the mouth more slowly
+            // (2026-12-01), so the spill's first bucket lands later than it used to.
+            helper.runAfterDelay(380 + i, () ->
                     present[idx] = helper.getLevel().getFluidState(helper.absolutePos(gap)).isSource());
         }
-        helper.runAfterDelay(200, () -> {
+        helper.runAfterDelay(400, () -> {
             for (boolean b : present) {
                 if (!b) {
                     helper.fail("open-end spill flickered/absent (oscillation): "

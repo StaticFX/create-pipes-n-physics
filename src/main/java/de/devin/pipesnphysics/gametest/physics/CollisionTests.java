@@ -159,9 +159,10 @@ public class CollisionTests {
         });
         helper.runAfterDelay(300, () -> {
             int delivered = amount(helper, sinkTank);
-            // Communicating vessels: 400 mB over a 4000 mB basin and an 8000 mB tank at one level
-            // settles at ~267 in the tank. Anything at all proves the milk was not walled.
-            if (delivered < 200) {
+            // Level would be ~266 mB, but on the cavity datum (2026-12-01) the flow falls under the
+            // whole-mB cutoff (0.5 mB/t) at ~170 — near-level vessels rest short of level by owner
+            // decision. Unguarded the sink gets NOTHING, so 150 still separates the two sharply.
+            if (delivered < 150) {
                 helper.fail("the sink tank holds " + delivered + " mB of milk — the water pass"
                         + " claimed the run without having anything to put in it"
                         + dump(helper, new BlockPos(1, 1, 0)));
@@ -196,8 +197,12 @@ public class CollisionTests {
         int[] lowest = {Integer.MAX_VALUE};
 
         helper.runAfterDelay(5, () -> {
+            // The basin's reported 188 mB, but the sink starts at 50 rather than the reported 195: on
+            // the cavity datum (2026-12-01) the reported pair stands within the whole-mB cutoff of
+            // level, so nothing moved and the circulation this guards could not have shown. 50 mB
+            // leaves enough head to drain past the cutoff.
             seedBasin(helper, basinPos, milk, 188);
-            fillFluid(helper, sinkTank, milk, 195);
+            fillFluid(helper, sinkTank, milk, 50);
             fillFluid(helper, waterTank, Fluids.WATER, 1000);
         });
         for (int tick = 40; tick <= 400; tick += 4) {
@@ -214,7 +219,7 @@ public class CollisionTests {
             });
         }
         helper.runAfterDelay(420, () -> {
-            if (amount(helper, sinkTank) <= 195) {
+            if (amount(helper, sinkTank) <= 50) {
                 helper.fail("the sink tank never gained: " + amount(helper, sinkTank) + " mB");
                 return;
             }

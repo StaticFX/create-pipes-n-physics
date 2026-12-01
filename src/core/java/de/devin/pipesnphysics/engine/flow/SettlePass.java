@@ -1,14 +1,13 @@
 package de.devin.pipesnphysics.engine.flow;
 
-import de.devin.pipesnphysics.engine.Solution;
-import de.devin.pipesnphysics.engine.graph.Edge;
-import de.devin.pipesnphysics.engine.graph.Node;
-import de.devin.pipesnphysics.engine.graph.PipeGeometry;
-import de.devin.pipesnphysics.engine.store.PipeGates;
-import de.devin.pipesnphysics.engine.store.PipeStore;
-import net.minecraft.core.BlockPos;
-import net.neoforged.neoforge.fluids.FluidStack;
+import de.devin.pipesnphysics.engine.core.Cell;
+import de.devin.pipesnphysics.engine.core.CellStore;
+import de.devin.pipesnphysics.engine.core.Edge;
+import de.devin.pipesnphysics.engine.core.Node;
+import de.devin.pipesnphysics.engine.core.Parcel;
+import de.devin.pipesnphysics.engine.core.PipeGeometry;
 
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -21,9 +20,9 @@ import java.util.Set;
 public final class SettlePass {
     private final FlowNetwork network;
     private final FlowLedger ledger;
-    private final Solution solution;
+    private final Plan solution;
 
-    public SettlePass(FlowNetwork network, FlowLedger ledger, Solution solution) {
+    public SettlePass(FlowNetwork network, FlowLedger ledger, Plan solution) {
         this.network = network;
         this.ledger = ledger;
         this.solution = solution;
@@ -40,12 +39,13 @@ public final class SettlePass {
                 // only a run that REALLY carried fluid also sheds toward the grade line — a
                 // stalled or dead-headed line keeps its packed column.
                 boolean carried = ledger.edgeMovedMb()[edge.index()] > 0;
-                ledger.note(edge, Solution.SettleNote.FLOWING);
+                ledger.note(edge, SettleNote.FLOWING);
                 SettlingRun run = new SettlingRun(network, ledger, solution, edge, false);
-                boolean moved = run.topUp();
+                int sign = flowSign(edge.index());
+                boolean moved = run.topUp(sign);
                 if (carried) {
                     moved |= run.shed(FlowNetwork.flowDepthMb(
-                            solvedRate(edge.index()), network.cellCapacity));
+                            solvedRate(edge.index()), network.cellCapacity), sign);
                 }
                 if (moved) ledger.markSettling();
                 continue;
@@ -60,10 +60,20 @@ public final class SettlePass {
         }
     }
 
+    /** Which way the strongest of the tick's fluid passes drives this edge: +1 a→b, −1 b→a, 0 none. */
+    private int flowSign(int edgeIndex) {
+        double strongest = 0;
+        for (Plan.Pass pass : solution.passes()) {
+            double flow = pass.edgeFlow()[edgeIndex];
+            if (Math.abs(flow) > Math.abs(strongest)) strongest = flow;
+        }
+        return (int) Math.signum(strongest);
+    }
+
     /** The strongest solved rate over this edge across the tick's fluid passes. */
     private int solvedRate(int edgeIndex) {
         double strongest = 0;
-        for (Solution.FlowPass pass : solution.passes()) {
+        for (Plan.Pass pass : solution.passes()) {
             strongest = Math.max(strongest, Math.abs(pass.edgeFlow()[edgeIndex]));
         }
         return (int) Math.round(strongest);
@@ -74,7 +84,7 @@ public final class SettlePass {
      * end cells — this is what fills (and renders) a dead-end cell pressed against a solid block.
      */
     private void settleSlot(Node node, Set<Integer> flowedEdges) {
-        PipeStore.Store slot = network.slotAt(node.index());
+        CellStore slot = network.slotAt(node.index());
         if (slot == null) return;
         slot.clearFlow();
         // A gas slot BUBBLES UP instead of taking the waterline target below: that target mixes
@@ -109,9 +119,9 @@ public final class SettlePass {
             // would move fluid outside their exit budgets and trim the slot below its pooled
             // depth, breaking the "a slot conducts only once at flow depth" plug gate next tick.
             if (flowedEdges.contains(edge.index())) continue;
-            BlockPos adjacent = PipeGeometry.adjacentCell(network.graph, edge, node.index());
+            Cell adjacent = PipeGeometry.adjacentCell(network.graph, edge, node.index());
             if (adjacent == null) continue;
-            PipeStore.Store cell = neighbourStore(node, edge, adjacent);
+            CellStore cell = neighbourStore(node, edge, adjacent);
             if (cell == null || !crosses(node, adjacent, slot, cell)) continue;
             // A one-way valve slot exchanges only ALONG its direction: pour toward the arrow,
             // pull from behind it — this is the settle's only cross-node path. Mostly shadowed
@@ -121,7 +131,7 @@ public final class SettlePass {
             boolean pourAllowed = node.gateFlow() == null
                     || adjacent.equals(node.pos().relative(node.gateFlow()));
             boolean pullAllowed = node.gateFlow() == null
-                    || adjacent.equals(node.pos().relative(node.gateFlow().getOpposite()));
+                    || adjacent.equals(node.pos().relative(node.gateFlow().opposite()));
             if (slot.amount() > target && pourAllowed) {
                 exchange(edge, slot, cell, Math.min(slot.amount() - target, rate));
             } else if (slot.amount() < target && pullAllowed && cell.amount() > 0
@@ -149,25 +159,25 @@ public final class SettlePass {
      * for good — the reported TFMG engine rig, whose CO2 sat in the two stubs either side of an
      * empty junction while the engines were starved of air and making none.
      */
-    private void poolHeadless(Node node, PipeStore.Store slot, Set<Integer> flowedEdges) {
+    private void poolHeadless(Node node, CellStore slot, Set<Integer> flowedEdges) {
         int rate = SettlingRun.settleRate(network.cellCapacity);
         double slotY = network.cellCenterY(node.pos());
         for (Edge edge : network.graph.edgesOf(node.index())) {
             if (flowedEdges.contains(edge.index())) continue;
-            BlockPos adjacent = PipeGeometry.adjacentCell(network.graph, edge, node.index());
+            Cell adjacent = PipeGeometry.adjacentCell(network.graph, edge, node.index());
             if (adjacent == null) continue;
-            PipeStore.Store cell = neighbourStore(node, edge, adjacent);
+            CellStore cell = neighbourStore(node, edge, adjacent);
             if (cell == null || !crosses(node, adjacent, slot, cell)) continue;
             // Only one of the two holds the fluid that would cross; buoyancy is gravity upside
             // down, so a gas's "downhill" is up.
-            FluidStack moving = slot.amount() > 0 ? slot.fluid() : cell.fluid();
+            Parcel moving = slot.amount() > 0 ? slot.fluid() : cell.fluid();
             if (moving.isEmpty()) continue;
             double drop = (slotY - network.cellCenterY(adjacent))
                     * (SettlingRun.lighterThanAir(moving) ? -1 : 1);
             boolean pourAllowed = node.gateFlow() == null
                     || adjacent.equals(node.pos().relative(node.gateFlow()));
             boolean pullAllowed = node.gateFlow() == null
-                    || adjacent.equals(node.pos().relative(node.gateFlow().getOpposite()));
+                    || adjacent.equals(node.pos().relative(node.gateFlow().opposite()));
             if (drop > SettlingRun.SURFACE_EPS) {
                 if (pourAllowed) exchange(edge, slot, cell, Math.min(slot.amount(), rate));
             } else if (drop < -SettlingRun.SURFACE_EPS) {
@@ -185,7 +195,7 @@ public final class SettlePass {
      * margin at the boundary so a level pair cannot ping-pong a millibucket back and forth every
      * tick (the run's own {@code spreadLevel} rule, applied across the node).
      */
-    private void spreadLevel(Edge edge, PipeStore.Store slot, PipeStore.Store cell, int rate,
+    private void spreadLevel(Edge edge, CellStore slot, CellStore cell, int rate,
                              boolean pourAllowed, boolean pullAllowed) {
         int diff = slot.amount() - cell.amount();
         if (Math.abs(diff) <= Reservoir.DREGS_MB) return;
@@ -203,19 +213,19 @@ public final class SettlePass {
      * left alone (no lateral slosh — the guard the old full freeze provided stays), the one-way
      * gate's direction rules ride along, and edges the brigade flowed this tick stay its.
      */
-    private void bubbleUp(Node node, PipeStore.Store slot, Set<Integer> flowedEdges) {
+    private void bubbleUp(Node node, CellStore slot, Set<Integer> flowedEdges) {
         int rate = SettlingRun.settleRate(network.cellCapacity);
         double slotY = network.cellCenterY(node.pos());
         for (Edge edge : network.graph.edgesOf(node.index())) {
             if (flowedEdges.contains(edge.index())) continue;
-            BlockPos adjacent = PipeGeometry.adjacentCell(network.graph, edge, node.index());
+            Cell adjacent = PipeGeometry.adjacentCell(network.graph, edge, node.index());
             if (adjacent == null) continue;
-            PipeStore.Store cell = neighbourStore(node, edge, adjacent);
+            CellStore cell = neighbourStore(node, edge, adjacent);
             if (cell == null || !crosses(node, adjacent, slot, cell)) continue;
             boolean pourAllowed = node.gateFlow() == null
                     || adjacent.equals(node.pos().relative(node.gateFlow()));
             boolean pullAllowed = node.gateFlow() == null
-                    || adjacent.equals(node.pos().relative(node.gateFlow().getOpposite()));
+                    || adjacent.equals(node.pos().relative(node.gateFlow().opposite()));
             double cellY = network.cellCenterY(adjacent);
             if (cellY > slotY + SettlingRun.SURFACE_EPS && pourAllowed && slot.amount() > 0) {
                 exchange(edge, slot, cell, Math.min(slot.amount(), rate));
@@ -247,7 +257,7 @@ public final class SettlePass {
      * the Mechanical Pump of the {@code pumpAgainstJunctionSlotStillDelivers} rig, invisible on
      * every node and edge line of {@code /pipegraph} while the Fluids total still counted it.
      */
-    private PipeStore.Store neighbourStore(Node node, Edge edge, BlockPos adjacent) {
+    private CellStore neighbourStore(Node node, Edge edge, Cell adjacent) {
         if (adjacent.equals(node.pos())) return null; // a run looping back to its own node
         if (!edge.pipes().isEmpty()) return network.cellAt(adjacent);
         return network.slotAt(edge.other(node.index()));
@@ -268,7 +278,7 @@ public final class SettlePass {
      * headless and buoyant paths only — never where a node head is driving the slot — so a slot the
      * solve is steering keeps its target.
      */
-    private void pourIntoNeighbourReservoirs(Node node, PipeStore.Store slot, Set<Integer> flowed) {
+    private void pourIntoNeighbourReservoirs(Node node, CellStore slot, Set<Integer> flowed) {
         if (slot.amount() <= 0) return;
         boolean gas = SettlingRun.lighterThanAir(slot.fluid());
         int rate = SettlingRun.settleRate(network.cellCapacity);
@@ -276,11 +286,11 @@ public final class SettlePass {
             if (flowed.contains(edge.index()) || !edge.pipes().isEmpty()) continue;
             Reservoir reservoir = network.reservoirAt(edge.other(node.index()));
             if (reservoir == null) continue;
-            BlockPos far = network.graph.node(edge.other(node.index())).pos();
+            Cell far = network.graph.node(edge.other(node.index())).pos();
             // A one-way gate pours only along its arrow, and a filter walls the slot off exactly
             // as it walls a run.
             if (node.gateFlow() != null && !far.equals(node.pos().relative(node.gateFlow()))) continue;
-            if (!PipeGates.conducts(network.level, node.pos(), far, slot.fluid())) continue;
+            if (!network.site.conducts(node.pos(), far, slot.fluid())) continue;
             if (!standsAbove(node.pos(), slot, reservoir, far, gas)) continue;
             int poured = reservoir.fill(slot.fluid(), Math.min(slot.amount(), rate));
             if (poured > 0) {
@@ -298,8 +308,8 @@ public final class SettlePass {
      * finite reservoir is compared surface to surface; an open MOUTH is a spill threshold rather
      * than a surface, so it takes the mid-height test the run's mouth pour uses.
      */
-    private boolean standsAbove(BlockPos slotPos, PipeStore.Store slot, Reservoir reservoir,
-                                BlockPos far, boolean gas) {
+    private boolean standsAbove(Cell slotPos, CellStore slot, Reservoir reservoir,
+                                Cell far, boolean gas) {
         if (reservoir.isOpenMouth()) {
             double slotMid = network.cellCenterY(slotPos);
             double mouthMid = network.cellCenterY(far);
@@ -319,12 +329,12 @@ public final class SettlePass {
      * as it walls a run in the solve. Only one of the two ever holds the crossing fluid: the slot
      * when it pours, the cell when the slot pulls.
      */
-    private boolean crosses(Node node, BlockPos adjacent, PipeStore.Store slot, PipeStore.Store cell) {
-        FluidStack crossing = slot.amount() > 0 ? slot.fluid() : cell.fluid();
-        return PipeGates.conducts(network.level, node.pos(), adjacent, crossing);
+    private boolean crosses(Node node, Cell adjacent, CellStore slot, CellStore cell) {
+        Parcel crossing = slot.amount() > 0 ? slot.fluid() : cell.fluid();
+        return network.site.conducts(node.pos(), adjacent, crossing);
     }
 
-    private void exchange(Edge edge, PipeStore.Store from, PipeStore.Store to, int amount) {
+    private void exchange(Edge edge, CellStore from, CellStore to, int amount) {
         int moved = from.moveInto(to, amount);
         if (moved > 0) {
             ledger.moved(edge, moved);

@@ -391,7 +391,7 @@ public final class BoundaryColumn {
                                             boolean underSuction) {
         BlockPos space = openEndNode.pos();
         double bottom = SableCompat.getWorldY(level, space) - 0.5;
-        FluidStack intake = intakeFluid(level, space, networkSpilled,
+        FluidStack intake = intakeFluid(level, space, openEndNode.openFace(), networkSpilled,
                 drawsInThrough(openEndNode.openFace()) || underSuction);
         boolean canIntake = !intake.isEmpty();
         // Capacity (and so capacitance) is the atmospheric stand-in — a stiff boundary at
@@ -425,13 +425,13 @@ public final class BoundaryColumn {
      * across contraptions too: the drain (OpenEndedPipeMixin) consumes a finite source and leaves a
      * lake, so it can no longer mint fluid.
      */
-    private static FluidStack intakeFluid(Level level, BlockPos space, boolean networkSpilled,
-                                          boolean verticalMouth) {
+    private static FluidStack intakeFluid(Level level, BlockPos space, Direction openFace,
+                                          boolean networkSpilled, boolean verticalMouth) {
         if (!PipesNPhysicsConfig.ENABLE_OPEN_END_INTAKE.get()) return FluidStack.EMPTY;
         FluidStack residual = OpenEndPipes.bufferedIntake(level, space);
         if (!residual.isEmpty()) return residual;
         FluidStack local = drinkableSource(level, space, networkSpilled, verticalMouth);
-        if (!local.isEmpty()) return local;
+        if (!local.isEmpty()) return OpenEndPipes.asCreateDrains(level, space, openFace, local);
         BlockPos out = worldOutputPos(level, space);
         if (!out.equals(space)) {
             FluidStack world = drinkableSource(level, out, networkSpilled, verticalMouth);
@@ -655,10 +655,28 @@ public final class BoundaryColumn {
         // (Never anchor a gas mouth at the open-end column's top: it is a 4,000,000 mB
         // pseudo-column whose top would read as a bottomless gas sink.)
         if (isOpenEnd()) return gas ? -(baseY + 0.5) : baseY + 0.5;
+        // A Create-rendered column (tank, basin) is headed at its CAVITY surface — the fluid stands
+        // between the end caps, exactly where Create draws it — so the solve and the settle read ONE
+        // datum. Headed at the full-block liquid surface instead, it stood 0.3125 − 0.5625·f off the
+        // drawn fluid (a FILL-dependent offset), so tanks differing in height or elevation were level
+        // to the solve but not to the settle and circulated fluid forever (found by
+        // SettlePropertyTest; the basin circulation of 2026-08-30 was the same split). Owner decision
+        // 2026-12-01: a real tank has walls and caps too.
+        if (tankRender) return gas ? -gasSurface() : renderedSurface();
         // On a tilted sub-level the fill rises along the column's local-up, so it adds only
         // fillHeight·cos(tilt) of world height (fillScale = 1 when level). Without this a tilted
         // tank's surface is over-estimated and spills out an open end that is physically above it.
         return NetworkSolver.surfaceHead(baseY, baseY + heightBlocks * fillScale, fillHeight(), gas);
+    }
+
+    /** The head this column would have FULL — the solver's capacity ceiling, on the same datum as {@link #head}. */
+    public double fullHead(boolean gas) {
+        if (tankRender) {
+            int room = capacityMb - contentMb;
+            return gas ? -gasSurface(room) : renderedSurface(room);
+        }
+        double span = heightBlocks * fillScale;
+        return NetworkSolver.surfaceHead(baseY, baseY + span, span, gas);
     }
 
     /** Whether this endpoint is a Create hose pulley (classified once at resolve time). */
@@ -712,9 +730,24 @@ public final class BoundaryColumn {
      * different shape at a different height anyway.
      */
     public double renderedSurface() {
-        if (!tankRender) return liquidSurface();
-        double renderedFill = TANK_RENDER_FLOOR + fillFraction() * (heightBlocks - TANK_RENDER_LOSS);
+        return renderedSurface(0);
+    }
+
+    /**
+     * The rendered surface this column would show holding {@code deltaMb} more (or, negative, less)
+     * than it does — what the executor reads after moving fluid in or out of it within a tick, so
+     * every exchange sees the level the previous one left (see {@code Reservoir}).
+     */
+    public double renderedSurface(int deltaMb) {
+        if (!tankRender) return baseY + fraction(deltaMb) * heightBlocks * fillScale;
+        double renderedFill = TANK_RENDER_FLOOR + fraction(deltaMb) * (heightBlocks - TANK_RENDER_LOSS);
         return baseY + renderedFill * fillScale;
+    }
+
+    private double fraction(int deltaMb) {
+        if (capacityMb <= 0) return 0;
+        if (deltaMb == 0) return fillFraction();
+        return Math.clamp((double) (contentMb + deltaMb) / capacityMb, 0, 1);
     }
 
     /**
@@ -739,8 +772,13 @@ public final class BoundaryColumn {
      * the fluid stands reads {@link #renderedSurface()} instead.
      */
     public double drawSurface() {
-        if (givesFromAnyLevel && contentMb > 0) return baseY + heightBlocks * fillScale;
-        return renderedSurface();
+        return drawSurface(0);
+    }
+
+    /** {@link #drawSurface()} holding {@code deltaMb} more than it does. */
+    public double drawSurface(int deltaMb) {
+        if (givesFromAnyLevel && contentMb + deltaMb > 0) return baseY + heightBlocks * fillScale;
+        return renderedSurface(deltaMb);
     }
 
     /**
@@ -751,7 +789,12 @@ public final class BoundaryColumn {
      * gates on the gas the player SEES, exactly as a liquid does, and the two frames share one rule.
      */
     public double drawHead(boolean gas) {
-        if (!gas) return drawSurface();
+        return drawHead(gas, 0);
+    }
+
+    /** {@link #drawHead(boolean)} holding {@code deltaMb} more than it does. */
+    public double drawHead(boolean gas, int deltaMb) {
+        if (!gas) return drawSurface(deltaMb);
         // The MIRROR of drawSurface()'s give-from-any-level exemption. For a buoyant fluid the most
         // permissive opening is the column's FLOOR, not its top, so the exemption negates with
         // everything else. Load-bearing for a declared MULTI-PORT machine, whose summed fill
@@ -762,8 +805,8 @@ public final class BoundaryColumn {
         // with `give=412 take=0` on a walled engine beside it). The liquid lip had exempted them
         // since the tag shipped; the gas frame has to as well, or the mirror re-opens the exact
         // hole the declaration was added to close.
-        if (givesFromAnyLevel && contentMb > 0) return -baseY;
-        return -gasSurface();
+        if (givesFromAnyLevel && contentMb + deltaMb > 0) return -baseY;
+        return -gasSurface(deltaMb);
     }
 
     /**
@@ -776,14 +819,23 @@ public final class BoundaryColumn {
      * (the mirrored {@code SettlingRun}); the solve keeps its inverted {@link #head}.
      */
     public double gasSurface() {
+        return gasSurface(0);
+    }
+
+    /** {@link #gasSurface()} holding {@code deltaMb} more than it does. */
+    public double gasSurface(int deltaMb) {
         double top = baseY + heightBlocks * fillScale;
-        if (!tankRender) return top - fillHeight();
-        double renderedGap = TANK_RENDER_CEILING + fillFraction() * (heightBlocks - TANK_RENDER_LOSS);
+        if (!tankRender) return top - fraction(deltaMb) * heightBlocks * fillScale;
+        double renderedGap = TANK_RENDER_CEILING + fraction(deltaMb) * (heightBlocks - TANK_RENDER_LOSS);
         return top - renderedGap * fillScale;
     }
 
     /** Volume in mB needed to raise this column's surface by one block. */
     public double capacitance() {
+        // mB per block of HEAD, on the head's own datum: the cavity's surface rises over
+        // height − TANK_RENDER_LOSS, not the full height — the same capacity in a shorter, wider
+        // cavity, whose level moves less per mB. The implicit-Euler C·Δh = volume needs the match.
+        if (tankRender) return capacityMb / Math.max((heightBlocks - TANK_RENDER_LOSS) * fillScale, 0.05);
         return (double) capacityMb / heightBlocks;
     }
 }
