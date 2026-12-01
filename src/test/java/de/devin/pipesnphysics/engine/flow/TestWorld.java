@@ -78,6 +78,12 @@ final class TestWorld implements FlowSite {
         return FlowExecution.run(new FlowNetwork(graph, this, vessels, params()), plan);
     }
 
+    /** The real solve alone, without executing it. */
+    Solution solve() {
+        return FluidSolve.solve(new FluidSolve.Input(graph, columns(), Map.of(), statics(), this,
+                params(), kind -> 1000));
+    }
+
     /** One full game tick: the real solve, then the executor running what it decided. */
     Solution tickSolved() {
         Solution solution = FluidSolve.solve(new FluidSolve.Input(graph, columns(), Map.of(), statics(), this,
@@ -267,6 +273,7 @@ final class TestWorld implements FlowSite {
                 @Override public double span() { return height; }
                 @Override public double fillFraction() { return fraction; }
                 @Override public boolean receiveOnly() { return false; }
+                @Override public boolean givesFromAnyLevel() { return false; }
                 @Override public Cell accessPos() { return pos; }
                 @Override public de.devin.pipesnphysics.engine.core.Face accessFace() { return null; }
             };

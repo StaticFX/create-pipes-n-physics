@@ -113,6 +113,7 @@ public final class ColumnVessel implements Vessel {
     @Override public double gasSurface(int deltaMb) { return column.gasSurface(deltaMb); }
     @Override public boolean holdsSeveralFluids() { return column.holdsSeveralFluids(); }
     @Override public double head(boolean gas) { return column.head(gas); }
+    @Override public boolean givesFromAnyLevel() { return column.givesFromAnyLevel(); }
     @Override public double fullHead(boolean gas) { return column.fullHead(gas); }
     @Override public double baseY() { return column.baseY(); }
     @Override public double span() { return column.heightBlocks() * column.fillScale(); }

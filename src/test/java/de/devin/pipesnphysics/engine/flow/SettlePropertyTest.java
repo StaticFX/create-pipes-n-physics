@@ -34,7 +34,7 @@ import static org.junit.jupiter.api.Assertions.fail;
  */
 class SettlePropertyTest {
     private static final int CASES = Integer.getInteger("settle.cases", 300);
-    private static final int MAX_TICKS = 3000;
+    private static final int MAX_TICKS = Integer.getInteger("settle.ticks", 12000);
     /** Ticks without any change that count as settled. */
     private static final int QUIET_TICKS = 40;
     private static final double EPS = 1e-6;

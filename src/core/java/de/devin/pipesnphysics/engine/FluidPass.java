@@ -443,6 +443,22 @@ final class FluidPass {
             return;
         }
 
+        // FREE OUTFALL: a pipe discharging into a vessel whose surface stands BELOW the opening pours
+        // out at the opening, so the far side's pressure is the OPENING's elevation, not the
+        // surface far beneath it. Read at the surface, an empty tall tank pulled harder the deeper
+        // it was (#86), and a pump only had to beat the sink's floor rather than lift to its inlet,
+        // so it delivered past its reach (#84). Inflow only — a vessel under its opening cannot
+        // give through it anyway — and liquid only; an open mouth is already pinned at the mouth.
+        if (!gas) {
+            // q = G·(h_a − h_b + emf): a sink at b swaps h_b for its opening z_b, adding h_b − z_b;
+            // a sink at a swaps h_a for z_a, adding z_a − h_a. Only where that end cannot GIVE (the
+            // branch's sign already allows flow only into it) — a pump drawing a tank through an
+            // opening above its surface is pulling OUT, and keeps the plain surface. A source that
+            // gives from any level (a basin, a declared multi-port machine) keeps the plain surface
+            // too — owner rule: it drains through a side pipe whatever its fill, like stock Create.
+            if (allowedSign == +1 && !givesFromAnyLevel(columnA)) emf += outfallGap(columnB, edge, edge.b());
+            if (allowedSign == -1 && !givesFromAnyLevel(columnB)) emf -= outfallGap(columnA, edge, edge.a());
+        }
         if (!gas) {
             crestHeight = statics.crestHeight();
             crestFloor = statics.crestFloor();
@@ -478,6 +494,20 @@ final class FluidPass {
         // Whether this is a held FEED candidate (a pump driving out toward a shut gate) is decided
         // post-solve in recordBranchResults, where the hydraulic islands are known — the pump only
         // HOLDS a column if it actually has a supply behind it (a source in its island).
+    }
+
+    /**
+     * How far a vessel's surface stands BELOW the lip of the opening this edge reaches it through
+     * (negative), or 0 when it reaches the opening — the free-outfall correction, see branch assembly.
+     */
+    private static boolean givesFromAnyLevel(Vessel column) {
+        return column != null && column.givesFromAnyLevel();
+    }
+
+    private double outfallGap(Vessel column, Edge edge, int nodeIndex) {
+        if (column == null || !column.isFiniteReservoir() || column.isOpenEnd()) return 0;
+        double gap = column.head(false) - site.lipY(PipeGeometry.adjacentCell(graph, edge, nodeIndex));
+        return Math.min(gap, 0);
     }
 
     /** Mark an unassembled branch BLOCKED by its one-way valve, when one contributed a sign. */

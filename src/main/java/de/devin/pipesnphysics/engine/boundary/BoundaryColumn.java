@@ -775,6 +775,11 @@ public final class BoundaryColumn {
         return drawSurface(0);
     }
 
+    /** Whether it may give through any opening at any fill (an open bowl, a declared multi-port machine). */
+    public boolean givesFromAnyLevel() {
+        return givesFromAnyLevel;
+    }
+
     /** {@link #drawSurface()} holding {@code deltaMb} more than it does. */
     public double drawSurface(int deltaMb) {
         if (givesFromAnyLevel && contentMb + deltaMb > 0) return baseY + heightBlocks * fillScale;

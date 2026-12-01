@@ -96,6 +96,13 @@ public interface Vessel {
 
     double fillFraction();
 
+    /**
+     * Whether it may give through any opening at any fill — a basin is an open bowl, a declared
+     * multi-port machine's summed fill says nothing about its ports. Owner rule: such a vessel is
+     * never walled by an opening, and the free-outfall correction does not apply to its flow either.
+     */
+    boolean givesFromAnyLevel();
+
     /** A role declared receive-only: it takes fluid and never gives it back. */
     boolean receiveOnly();
 
