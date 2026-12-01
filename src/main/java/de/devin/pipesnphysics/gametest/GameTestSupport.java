@@ -69,6 +69,7 @@ import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
 import java.util.ArrayList;
+import net.minecraft.world.phys.AABB;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -153,15 +154,33 @@ public final class GameTestSupport {
         return baseY + heightBlocks - (0.25 + (amount / (double) capacity) * (heightBlocks - 0.5625));
     }
 
-    /** Sum of all pipe-cell contents within the template-relative area. */
+    /** Sum of all pipe-cell contents within the template-relative area, clipped to this test's own footprint. */
     public static int pipesnphysics$areaPipeContent(GameTestHelper helper, int sx, int sy, int sz) {
         int sum = 0;
-        for (int x = 0; x < sx; x++)
-            for (int y = 0; y < sy; y++)
-                for (int z = 0; z < sz; z++) {
-                    sum += cellMb(helper.getLevel(), helper.absolutePos(new BlockPos(x, y, z)));
-                }
+        for (BlockPos rel : rigCells(helper, sy)) {
+            if (rel.getX() < sx && rel.getZ() < sz) sum += cellMb(helper.getLevel(), helper.absolutePos(rel));
+        }
         return sum;
+    }
+
+    /**
+     * Every cell of THIS test's footprint, test-relative, from the floor up to {@code height}. Tests
+     * run side by side on one grid, so any area walk must stop at the template's own x/z bounds — a
+     * fixed box reaches into the neighbour's rig: a scan for tanks filled the next test's tank with
+     * water, which met that test's gas and broke its pipe (and only when the batch layout put the two
+     * side by side). Height stays the caller's, because rigs build above their template and nothing
+     * is stacked on top of a test.
+     */
+    public static List<BlockPos> rigCells(GameTestHelper helper, int height) {
+        AABB bounds = helper.getBounds();
+        BlockPos origin = helper.relativePos(BlockPos.containing(bounds.minX, bounds.minY, bounds.minZ));
+        int sx = origin.getX() + (int) Math.round(bounds.getXsize());
+        int sz = origin.getZ() + (int) Math.round(bounds.getZsize());
+        List<BlockPos> cells = new ArrayList<>();
+        for (int x = origin.getX(); x < sx; x++)
+            for (int y = 0; y < height; y++)
+                for (int z = origin.getZ(); z < sz; z++) cells.add(new BlockPos(x, y, z));
+        return cells;
     }
 
     public static IFluidHandler pipesnphysics$sideFallback(Level level, BlockPos pos) {

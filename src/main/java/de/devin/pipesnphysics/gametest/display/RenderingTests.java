@@ -132,11 +132,9 @@ public class RenderingTests {
             // Settled (near-zero flow) but the U-pipe under the tanks still HOLDS its water —
             // submerged cells below the waterline keep their real content at rest.
             boolean anyWet = false;
-            for (int x = 0; x < 4 && !anyWet; x++)
-                for (int y = 0; y < 4 && !anyWet; y++)
-                    for (int z = 0; z < 2 && !anyWet; z++) {
-                        anyWet = cellMb(helper.getLevel(), helper.absolutePos(new BlockPos(x, y, z))) > 0;
-                    }
+            for (BlockPos rel : rigCells(helper, 4)) {
+                anyWet |= cellMb(helper.getLevel(), helper.absolutePos(rel)) > 0;
+            }
             if (!anyWet) helper.fail("equalized pipe lost its stored fluid" + dump(helper, left));
         });
     }

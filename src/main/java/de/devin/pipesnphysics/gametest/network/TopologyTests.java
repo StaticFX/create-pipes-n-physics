@@ -199,8 +199,7 @@ public class TopologyTests {
         helper.runAfterDelay(10, () -> {
             List<BlockPos> baseTanks = new ArrayList<>();
             List<BlockPos> motors = new ArrayList<>();
-            for (int x = 0; x <= 9; x++) for (int y = 0; y <= 1; y++) for (int z = 0; z <= 2; z++) {
-                BlockPos rel = new BlockPos(x, y, z);
+            for (BlockPos rel : rigCells(helper, 2)) {
                 var st = helper.getBlockState(rel);
                 if (st.is(AllBlocks.FLUID_TANK.get())) baseTanks.add(rel);
                 else if (st.is(AllBlocks.CREATIVE_MOTOR.get())) motors.add(rel);

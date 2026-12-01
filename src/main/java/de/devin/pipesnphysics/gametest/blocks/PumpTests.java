@@ -774,18 +774,14 @@ public class PumpTests {
             // each cell FIRST — the tanks shipped water and the pump pushed some into the pipes
             // before this setup runs; insert() never overwrites, so leftover water would meet the
             // lava and cross the streams (breaking the run), the very mechanic this test is beside.
-            for (int x = 0; x < 16; x++)
-                for (int y = 0; y < 5; y++)
-                    for (int z = 0; z < 4; z++) {
-                        PipeStore.Store store = PipeStore.at(
-                                helper.getLevel(), helper.absolutePos(new BlockPos(x, y, z)));
-                        if (store != null) {
-                            if (store.amount() > 0) store.extract(store.amount());
-                            store.insert(new FluidStack(Fluids.LAVA, PipeStore.capacityMb()),
-                                    PipeStore.capacityMb());
-                            store.flush();
-                        }
-                    }
+            for (BlockPos rel : rigCells(helper, 5)) {
+                PipeStore.Store store = PipeStore.at(helper.getLevel(), helper.absolutePos(rel));
+                if (store != null) {
+                    if (store.amount() > 0) store.extract(store.amount());
+                    store.insert(new FluidStack(Fluids.LAVA, PipeStore.capacityMb()), PipeStore.capacityMb());
+                    store.flush();
+                }
+            }
 
             // Poll: the reconstruction holds once the line reaches its steady operating point.
             helper.succeedWhen(() -> {

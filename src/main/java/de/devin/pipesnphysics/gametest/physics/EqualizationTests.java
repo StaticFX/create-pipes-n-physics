@@ -238,8 +238,7 @@ public class EqualizationTests {
     public static void flatEqualizedPipeKeepsFluid(GameTestHelper helper) {
         helper.runAfterDelay(2, () -> {
             List<BlockPos> tanks = new ArrayList<>();
-            for (int x = 0; x < 12; x++) for (int y = 0; y < 5; y++) for (int z = 0; z < 12; z++) {
-                BlockPos rel = new BlockPos(x, y, z);
+            for (BlockPos rel : rigCells(helper, 5)) {
                 if (helper.getBlockState(rel).is(AllBlocks.FLUID_TANK.get())) tanks.add(rel);
             }
             if (tanks.size() < 2) { helper.fail("expected 2 tanks, found " + tanks.size()); return; }
@@ -253,8 +252,8 @@ public class EqualizationTests {
             // neither drained dry nor painted full.
             helper.succeedWhen(() -> {
                 int wet = 0;
-                for (int x = 0; x < 12; x++) for (int y = 0; y < 5; y++) for (int z = 0; z < 12; z++) {
-                    if (cellMb(helper.getLevel(), helper.absolutePos(new BlockPos(x, y, z))) > 0) wet++;
+                for (BlockPos rel : rigCells(helper, 5)) {
+                    if (cellMb(helper.getLevel(), helper.absolutePos(rel)) > 0) wet++;
                 }
                 if (wet == 0) helper.fail("flat resting pipe (surface inside the cell) holds no fluid");
             });
