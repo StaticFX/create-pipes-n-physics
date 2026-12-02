@@ -1,5 +1,6 @@
 package de.devin.pipesnphysics.gametest.physics;
 
+import de.devin.pipesnphysics.engine.bridge.CoreGraphs;
 import com.simibubi.create.AllBlocks;
 import com.simibubi.create.AllFluids;
 import com.simibubi.create.content.fluids.FluidPropagator;
@@ -79,6 +80,10 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import de.devin.pipesnphysics.PipesNPhysics;
+import net.minecraft.network.chat.Component;
+import net.minecraft.core.component.DataComponents;
+import de.devin.pipesnphysics.api.IntakeDecorator;
+import de.devin.pipesnphysics.api.IntakeApi;
 import de.devin.pipesnphysics.TestSideHandlers;
 import static de.devin.pipesnphysics.gametest.GameTestSupport.*;
 
@@ -298,6 +303,49 @@ public class OpenEndTests {
      * via Create's manageSource side effect, leaving the tank dry ("shows a flow but moves
      * no fluid"). This asserts the creative tank at the run's end actually fills with water.
      */
+    /**
+     * Issue #90: another mod decorates what an open mouth draws (Thirst Was Taken grades water with a
+     * data component). A decorator registered through {@code IntakeApi} must shape the fluid that
+     * really arrives — and the mouth must still move it at all, which is the half that broke: the
+     * engine's intake probe was a bare stack while the drain returned a decorated one, the two never
+     * matched, and the mouth moved nothing. Own batch: the registration is global.
+     */
+    @GameTest(template = "openend/suck_from_cauldron", templateNamespace = PipesNPhysics.ID, timeoutTicks = 400,
+            batch = "intakeDecorator")
+    public static void intakeDecoratorShapesWhatAMouthDraws(GameTestHelper helper) {
+        BlockPos cauldron = new BlockPos(0, 3, 0);
+        BlockPos tank = new BlockPos(2, 1, 0);
+        Component grade = Component.literal("graded");
+        IntakeDecorator decorator = (level, source, state, drawn) -> {
+            if (!drawn.getFluid().isSame(Fluids.WATER)) return drawn;
+            FluidStack graded = drawn.copy();
+            graded.set(DataComponents.CUSTOM_NAME, grade);
+            return graded;
+        };
+        IntakeApi.registerDecorator(decorator);
+        helper.setBlock(tank, AllBlocks.FLUID_TANK.get().defaultBlockState());
+        helper.runAfterDelay(5, () -> helper.setBlock(cauldron,
+                Blocks.WATER_CAULDRON.defaultBlockState().setValue(LayeredCauldronBlock.LEVEL, 3)));
+        helper.runAfterDelay(380, () -> {
+            try {
+                IFluidHandler sink = helper.getLevel().getCapability(
+                        Capabilities.FluidHandler.BLOCK, helper.absolutePos(tank), null);
+                FluidStack held = sink == null ? FluidStack.EMPTY : sink.getFluidInTank(0);
+                if (held.isEmpty()) {
+                    helper.fail("the decorated intake moved nothing — the probe and the drain disagree");
+                    return;
+                }
+                if (!grade.equals(held.get(DataComponents.CUSTOM_NAME))) {
+                    helper.fail("the water arrived without the decorator's component: " + held);
+                    return;
+                }
+                helper.succeed();
+            } finally {
+                IntakeApi.removeDecorator(decorator);
+            }
+        });
+    }
+
     @GameTest(template = "openend/suck_from_cauldron", templateNamespace = PipesNPhysics.ID, timeoutTicks = 400)
     public static void cauldronIntakeActuallyFillsTheTank(GameTestHelper helper) {
         BlockPos cauldron = new BlockPos(0, 3, 0);
@@ -338,13 +386,13 @@ public class OpenEndTests {
             Graph graph = GraphBuilder.build(helper.getLevel(), helper.absolutePos(seed));
             Solution sol = FlowSolver.solve(helper.getLevel(), graph);
             Solution.Transfer fromHive = sol.transfers().stream()
-                    .filter(t -> t.from().equals(helper.absolutePos(hive))).findFirst().orElse(null);
+                    .filter(t -> CoreGraphs.pos(t.from()).equals(helper.absolutePos(hive))).findFirst().orElse(null);
             if (fromHive == null) {
                 helper.fail("open end did not draw honey from the beehive under vacuum");
                 return;
             }
-            if (fromHive.fluid().getAmount() > 250) {
-                helper.fail("intake requested " + fromHive.fluid().getAmount()
+            if (fromHive.fluid().amount() > 250) {
+                helper.fail("intake requested " + fromHive.fluid().amount()
                         + " mB from a 250 mB body — would duplicate fluid");
                 return;
             }
@@ -452,7 +500,7 @@ public class OpenEndTests {
             Graph graph = GraphBuilder.build(helper.getLevel(), helper.absolutePos(seed));
             Solution sol = FlowSolver.solve(helper.getLevel(), graph);
             boolean intake = sol.transfers().stream()
-                    .anyMatch(t -> t.from().equals(helper.absolutePos(source)));
+                    .anyMatch(t -> CoreGraphs.pos(t.from()).equals(helper.absolutePos(source)));
             if (!intake) helper.fail("open end did not draw in a hand-placed water source");
             else helper.succeed();
         });
@@ -478,7 +526,7 @@ public class OpenEndTests {
             helper.setBlock(source, Blocks.WATER.defaultBlockState());
             Solution sol = FlowSolver.solve(helper.getLevel(),
                     GraphBuilder.build(helper.getLevel(), helper.absolutePos(seed)));
-            if (sol.transfers().stream().anyMatch(t -> t.from().equals(helper.absolutePos(source)))) {
+            if (sol.transfers().stream().anyMatch(t -> CoreGraphs.pos(t.from()).equals(helper.absolutePos(source)))) {
                 helper.fail("open end reclaimed a source within the spill cooldown");
             }
         });
@@ -488,7 +536,7 @@ public class OpenEndTests {
             helper.setBlock(source, Blocks.WATER.defaultBlockState());
             Solution sol = FlowSolver.solve(helper.getLevel(),
                     GraphBuilder.build(helper.getLevel(), helper.absolutePos(seed)));
-            if (sol.transfers().stream().noneMatch(t -> t.from().equals(helper.absolutePos(source)))) {
+            if (sol.transfers().stream().noneMatch(t -> CoreGraphs.pos(t.from()).equals(helper.absolutePos(source)))) {
                 helper.fail("intake never resumed after the spill cooldown elapsed");
             } else {
                 helper.succeed();
@@ -573,6 +621,37 @@ public class OpenEndTests {
      * NOTHING. A hard vacuum is NOT suction — only a running pump is, and this rig has none
      * ({@link #sideMouthDrinksUnderPumpSuction} is the pumped twin).
      */
+    /**
+     * Issue #88: a pipe opening SIDEWAYS into a pool drains it with no pump. The vertical-only rule for
+     * unpumped mouths exists to stop a sideways mouth reclaiming its own spill, which cannot happen
+     * with a SELF-REGENERATING body — draining one leaves it in place, and a mouth facing a source
+     * cannot spill into it. Same rig as {@link #horizontalMouthDoesNotSuckInWater}, which keeps the
+     * lone, finite source refused; here a 2×2 pool on stone stands in front of the mouth instead.
+     */
+    @GameTest(template = "physics/horizontal_mouth", templateNamespace = PipesNPhysics.ID, timeoutTicks = 100)
+    public static void horizontalMouthDrinksARegeneratingPool(GameTestHelper helper) {
+        BlockPos tank = new BlockPos(1, 1, 1);
+        BlockPos riser = new BlockPos(1, 2, 1);
+        BlockPos source = new BlockPos(3, 2, 1);    // the block the horizontal mouth faces
+        List<BlockPos> pool = List.of(source, new BlockPos(4, 2, 1), new BlockPos(3, 2, 0), new BlockPos(4, 2, 0));
+
+        helper.runAfterDelay(8, () -> {
+            drain(helper, tank);
+            for (BlockPos water : pool) {
+                helper.setBlock(water.below(), Blocks.STONE);
+                helper.setBlock(water, Blocks.WATER.defaultBlockState());
+            }
+        });
+        helper.runAfterDelay(12, () -> {
+            Graph graph = GraphBuilder.build(helper.getLevel(), helper.absolutePos(riser));
+            Solution sol = FlowSolver.solve(helper.getLevel(), graph);
+            boolean intake = sol.transfers().stream()
+                    .anyMatch(t -> CoreGraphs.pos(t.from()).equals(helper.absolutePos(source)));
+            if (!intake) helper.fail("a sideways mouth did not drain the pool it opens into" + dump(helper, riser));
+            else helper.succeed();
+        });
+    }
+
     @GameTest(template = "physics/horizontal_mouth", templateNamespace = PipesNPhysics.ID, timeoutTicks = 100)
     public static void horizontalMouthDoesNotSuckInWater(GameTestHelper helper) {
         // horizontal_mouth: tank(1,1,1) — riser(1,2,1) — flat mouthPipe(2,2,1) whose EAST face opens
@@ -587,7 +666,7 @@ public class OpenEndTests {
             Graph graph = GraphBuilder.build(helper.getLevel(), helper.absolutePos(riser));
             Solution sol = FlowSolver.solve(helper.getLevel(), graph);
             boolean intake = sol.transfers().stream()
-                    .anyMatch(t -> t.from().equals(helper.absolutePos(source)));
+                    .anyMatch(t -> CoreGraphs.pos(t.from()).equals(helper.absolutePos(source)));
             if (intake) helper.fail("horizontal open mouth sucked in a water source — it must be spill-only");
             else helper.succeed();
         });
@@ -754,7 +833,7 @@ public class OpenEndTests {
      * despawns forever" by removing the pump from tank-pipe-pump-pipe-tank, then
      * sampling the spilled block over consecutive ticks: present and stable.
      */
-    @GameTest(template = "common/single_pump", templateNamespace = PipesNPhysics.ID, timeoutTicks = 240)
+    @GameTest(template = "common/single_pump", templateNamespace = PipesNPhysics.ID, timeoutTicks = 420)
     public static void openEndSpillDoesNotFlicker(GameTestHelper helper) {
         BlockPos source = new BlockPos(0, 1, 1);
         BlockPos gap = new BlockPos(2, 1, 1); // the pump's spot, soon to be a broken gap
@@ -768,10 +847,12 @@ public class OpenEndTests {
         boolean[] present = new boolean[16];
         for (int i = 0; i < 16; i++) {
             int idx = i;
-            helper.runAfterDelay(180 + i, () ->
+            // From tick 380: a tank headed at its cavity surface drains toward the mouth more slowly
+            // (2026-12-01), so the spill's first bucket lands later than it used to.
+            helper.runAfterDelay(380 + i, () ->
                     present[idx] = helper.getLevel().getFluidState(helper.absolutePos(gap)).isSource());
         }
-        helper.runAfterDelay(200, () -> {
+        helper.runAfterDelay(400, () -> {
             for (boolean b : present) {
                 if (!b) {
                     helper.fail("open-end spill flickered/absent (oscillation): "

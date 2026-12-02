@@ -1,5 +1,6 @@
 package de.devin.pipesnphysics.client;
 
+import de.devin.pipesnphysics.guard.FeatureGuard;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.simibubi.create.AllPartialModels;
@@ -64,6 +65,10 @@ public final class PipeSwapGhost {
 
     @SubscribeEvent
     public static void onRenderLevel(RenderLevelStageEvent event) {
+        FeatureGuard.run("pipe swap preview", () -> renderLevel(event));
+    }
+
+    private static void renderLevel(RenderLevelStageEvent event) {
         // AFTER_PARTICLES matches ponder's own ghost stage, so the ghost sorts against the world like theirs.
         if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES) return;
 
@@ -75,6 +80,10 @@ public final class PipeSwapGhost {
 
     @SubscribeEvent
     public static void onClientTick(ClientTickEvent.Post event) {
+        FeatureGuard.run("pipe swap preview", () -> clientTick(event));
+    }
+
+    private static void clientTick(ClientTickEvent.Post event) {
         // The action-bar hint rides the tick (20 Hz) rather than the render frame. Same gate as the ghost,
         // so it names the swap key exactly when — and only when — a right-click would replace the block.
         Minecraft mc = Minecraft.getInstance();

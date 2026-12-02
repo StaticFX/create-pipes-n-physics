@@ -135,7 +135,7 @@ public class GravitySiphonTests {
      * and the sealed full column must not lose its prime to the idle waterline recede (which
      * would show as the SOURCE gaining fluid back from its own leg).
      */
-    @GameTest(template = "gravity/siphon_arch", templateNamespace = PipesNPhysics.ID, timeoutTicks = 140)
+    @GameTest(template = "gravity/siphon_arch", templateNamespace = PipesNPhysics.ID, timeoutTicks = 220)
     public static void primedSiphonFlowsAndKeepsItsPrime(GameTestHelper helper) {
         BlockPos tankA = new BlockPos(1, 1, 1);
         BlockPos tankB = new BlockPos(5, 1, 1);
@@ -153,7 +153,8 @@ public class GravitySiphonTests {
                 cell.flush();
             }
         });
-        helper.runAfterDelay(120, () -> {
+        // 200 ticks: tanks headed at their cavity surface flow more slowly (2026-12-01).
+        helper.runAfterDelay(200, () -> {
             int a = amount(helper, tankA);
             int b = amount(helper, tankB);
             if (b < 1200 || a > 3950) {
@@ -677,8 +678,11 @@ public class GravitySiphonTests {
                 new BlockPos(1, 2, 0), new BlockPos(2, 2, 0), new BlockPos(3, 2, 0));
 
         // 2-tall tank: lip equilibrium = fill where rendered surface (base+0.3125+f·1.4375) meets
-        // the top-row aperture bottom (base+1.375) → f=73.91% = 11826 mB. Start 14 mB above it.
-        int sourceStart = 11840;
+        // the top-row aperture bottom (base+1.375) → f=73.91% = 11826 mB. Start 300 mB above it:
+        // the sink sits under its own inlet, so the push is the source's height over that opening
+        // (free outfall, #86) — 14 mB of margin, as this rig first had, is under the whole-mB cutoff
+        // and never starts a dribble, which would leave nothing here to guard.
+        int sourceStart = 12126;
         int sinkStart = 4000;
         helper.runAfterDelay(5, () -> {
             fill(helper, tankA, sourceStart);

@@ -12,7 +12,9 @@ import de.devin.pipesnphysics.engine.motion.CentrifugeField;
 import de.devin.pipesnphysics.engine.motion.CentrifugeProcessor;
 import de.devin.pipesnphysics.engine.motion.MomentumField;
 import de.devin.pipesnphysics.engine.probe.SublevelSpinProbe;
+import de.devin.pipesnphysics.engine.pump.EndpointPressure;
 import de.devin.pipesnphysics.engine.turbine.TurbineDrive;
+import de.devin.pipesnphysics.guard.FeatureGuard;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
@@ -107,6 +109,7 @@ public final class EngineTickHandler {
         markDirty(level, pos);
         URGENT.computeIfAbsent(level.dimension(), k -> new HashSet<>()).add(pos.immutable());
         GraphCache.invalidateAround(level, pos);
+        NetworkQuarantine.release(level, pos);
     }
 
     /**
@@ -134,6 +137,7 @@ public final class EngineTickHandler {
         QUIET.clear();
         GraphCache.clear();
         FlowTrace.clear();
+        NetworkQuarantine.clear();
     }
 
     /**
@@ -156,10 +160,14 @@ public final class EngineTickHandler {
         // each tick (the QUIET sleep still throttles re-solves); a no-op without full Sable.
         boolean sweep = event.getServer().getTickCount() % CACHE_SWEEP_INTERVAL_TICKS == 0;
         for (ServerLevel level : event.getServer().getAllLevels()) {
-            SableCompat.seedSubLevels(level, EngineTickHandler::markDirty);
+            FeatureGuard.run("Sable sub-level seeding",
+                    () -> SableCompat.seedSubLevels(level, EngineTickHandler::markDirty));
             // Reclaim cache entries of networks that died with no signal (disassembled
             // contraptions, exploded runs) — nothing ever seeds them again, so only this sweeps.
-            if (sweep) GraphCache.sweep(level, level.getGameTime());
+            if (sweep) {
+                GraphCache.sweep(level, level.getGameTime());
+                NetworkQuarantine.sweep(level, level.getGameTime());
+            }
         }
         // Momentum frames are keyed per sub-level and centrifuge measurements per cell, both across
         // dimensions, so sweep once — reclaims what a disassembled contraption leaves behind, which
@@ -167,12 +175,14 @@ public final class EngineTickHandler {
         // network with no break event.
         if (sweep) {
             long swept = event.getServer().overworld().getGameTime();
-            MomentumField.sweep(swept);
-            CentrifugeField.sweep(swept);
-            RelayDetector.sweep(swept);
+            FeatureGuard.run("engine memory sweep", () -> {
+                MomentumField.sweep(swept);
+                CentrifugeField.sweep(swept);
+                RelayDetector.sweep(swept);
+            });
         }
         if (PipesNPhysicsConfig.DEBUG_SUBLEVEL_SPIN.get()) {
-            SublevelSpinProbe.tick(event.getServer());
+            FeatureGuard.run("sub-level spin probe", () -> SublevelSpinProbe.tick(event.getServer()));
         }
         if (DIRTY.isEmpty() && URGENT.isEmpty()) return;
         event.getServer().getAllLevels().forEach(EngineTickHandler::tickLevel);
@@ -211,10 +221,27 @@ public final class EngineTickHandler {
             Long sleepUntil = quiet.get(pos);
             if (sleepUntil != null && sleepUntil > now) return;
         }
-        Graph graph = resolveGraph(level, pos, covered, quiet, now, wake);
-        if (graph == null) return;
-        covered.addAll(graph.coverage());
+        if (NetworkQuarantine.holds(level, pos, now)) return;
+        Graph graph = null;
+        try {
+            graph = resolveGraph(level, pos, covered, quiet, now, wake);
+            if (graph == null) return;
+            covered.addAll(graph.coverage());
+            if (NetworkQuarantine.holdsAny(level, graph.coverage(), now)) return;
+            solveAndApply(level, graph, quiet, now);
+        } catch (RuntimeException | LinkageError | StackOverflowError failure) {
+            // One network's failure must not crash the server tick (a crash LOOP on load, since the
+            // same network throws again as the world comes back). Set it aside and carry on.
+            NetworkQuarantine.imprison(level, pos, graph, failure, now);
+            if (graph != null) {
+                covered.addAll(graph.coverage());
+                GraphCache.invalidate(level, pos);
+            }
+        }
+    }
 
+    /** One network's tick: solve, execute, drive what hangs off it, and decide when it next wakes. */
+    private static void solveAndApply(ServerLevel level, Graph graph, Map<BlockPos, Long> quiet, long now) {
         Solution solution = FlowSolver.solve(level, graph);
 
         // Execute the solved flows as conserved plug flow through the pipes' stored volume:
@@ -225,6 +252,7 @@ public final class EngineTickHandler {
         CentrifugeProcessor.process(level, graph, now);
         // Turbines read what actually moved, so this runs AFTER the executor filled the actuals.
         TurbineDrive.drive(level, graph, solution);
+        EndpointPressure.publish(level, graph, solution, now);
 
         boolean busy = solution.active() || actuals.movedAny() || actuals.settling();
         boolean armed = hasRunningPump(level, graph);

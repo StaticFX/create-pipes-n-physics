@@ -1,5 +1,6 @@
 package de.devin.pipesnphysics.gametest.display;
 
+import de.devin.pipesnphysics.engine.flow.SettleNote;
 import com.simibubi.create.AllBlocks;
 import com.simibubi.create.content.fluids.FluidPropagator;
 import com.simibubi.create.content.fluids.FluidTransportBehaviour;
@@ -117,7 +118,8 @@ public class RenderingTests {
      * (Threshold matches {@link #tanksEqualizeAtEqualSurfaces}: travel time delays the
      * start of delivery, so check "mostly settled with the pipe full" rather than dead level.)
      */
-    @GameTest(template = "common/simple_fluid_leveling", templateNamespace = PipesNPhysics.ID, timeoutTicks = 800)
+    // 1600 ticks: tanks headed at their cavity surface equalize more slowly (2026-12-01).
+    @GameTest(template = "common/simple_fluid_leveling", templateNamespace = PipesNPhysics.ID, timeoutTicks = 1600)
     public static void restingFullPipesStillRenderFluid(GameTestHelper helper) {
         BlockPos left = new BlockPos(0, 3, 0);
         BlockPos right = new BlockPos(2, 3, 0);
@@ -130,11 +132,9 @@ public class RenderingTests {
             // Settled (near-zero flow) but the U-pipe under the tanks still HOLDS its water —
             // submerged cells below the waterline keep their real content at rest.
             boolean anyWet = false;
-            for (int x = 0; x < 4 && !anyWet; x++)
-                for (int y = 0; y < 4 && !anyWet; y++)
-                    for (int z = 0; z < 2 && !anyWet; z++) {
-                        anyWet = cellMb(helper.getLevel(), helper.absolutePos(new BlockPos(x, y, z))) > 0;
-                    }
+            for (BlockPos rel : rigCells(helper, 4)) {
+                anyWet |= cellMb(helper.getLevel(), helper.absolutePos(rel)) > 0;
+            }
             if (!anyWet) helper.fail("equalized pipe lost its stored fluid" + dump(helper, left));
         });
     }
@@ -411,7 +411,7 @@ public class RenderingTests {
             reasons.put(edgeIndex, Solution.Reason.SINK_FULL);
         }
         return new Solution(flows, List.of(), List.of(), new int[graph.edges().size()],
-                new Solution.SettleNote[graph.edges().size()],
+                new SettleNote[graph.edges().size()],
                 Map.of(), Map.of(), Map.of(), Set.of(), Map.of(), Map.of(),
                 Set.of(), stalled, noHeadEdges, Set.of(), reasons, Map.of(), true);
     }

@@ -1,5 +1,6 @@
 package de.devin.pipesnphysics.client.ponder;
 
+import de.devin.pipesnphysics.guard.FeatureGuard;
 import com.simibubi.create.content.fluids.FluidTransportBehaviour;
 import com.simibubi.create.foundation.blockEntity.SmartBlockEntity;
 import de.devin.pipesnphysics.PipesNPhysicsConfig;
@@ -43,7 +44,11 @@ public final class PonderEngineDriver {
 
     /** Solve and apply every pipe network in the scene once, deduped by graph coverage. */
     public static void tick(PonderLevel level) {
-        if (!PipesNPhysicsConfig.ENABLE_ENGINE.get() || !PipesNPhysicsConfig.ENABLE_PONDER_ENGINE.get()) return;
+        FeatureGuard.run("live engine in ponder", () -> tickScene(level));
+    }
+
+    private static void tickScene(PonderLevel level) {
+        if (!PipesNPhysicsConfig.engineEnabled() || !PipesNPhysicsConfig.ENABLE_PONDER_ENGINE.get()) return;
         if (FROZEN.contains(level)) return;
 
         Set<BlockPos> covered = new HashSet<>();

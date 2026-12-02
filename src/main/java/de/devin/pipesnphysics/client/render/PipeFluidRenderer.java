@@ -1,5 +1,6 @@
 package de.devin.pipesnphysics.client.render;
 
+import de.devin.pipesnphysics.guard.FeatureGuard;
 import com.mojang.blaze3d.vertex.ByteBufferBuilder;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
@@ -98,7 +99,7 @@ public final class PipeFluidRenderer {
      * Shared by both pipe-render mixins.
      */
     public static boolean hidesFromCreate(FluidTransportBehaviour pipe) {
-        return PipesNPhysicsConfig.ENABLE_ENGINE.get() && !pipe.blockEntity.isVirtual();
+        return PipesNPhysicsConfig.engineEnabled() && !pipe.blockEntity.isVirtual();
     }
 
     /**
@@ -109,7 +110,7 @@ public final class PipeFluidRenderer {
      * content every scene tick). Called from the pipe BER mixin, which runs during ponder's render.
      */
     public static void drawPonderCell(StraightPipeBlockEntity be, PoseStack ms, MultiBufferSource buffer, int light) {
-        if (!PipesNPhysicsConfig.ENABLE_ENGINE.get() || !PipesNPhysicsConfig.ENABLE_PONDER_ENGINE.get()) return;
+        if (!PipesNPhysicsConfig.engineEnabled() || !PipesNPhysicsConfig.ENABLE_PONDER_ENGINE.get()) return;
         int capacity = PipeStore.capacityMb();
         if (capacity <= 0) return;
         BlockState state = be.getBlockState();
@@ -148,9 +149,13 @@ public final class PipeFluidRenderer {
 
     @SubscribeEvent
     public static void onRenderLevel(RenderLevelStageEvent event) {
+        FeatureGuard.run("in-pipe fluid rendering", () -> renderLevel(event));
+    }
+
+    private static void renderLevel(RenderLevelStageEvent event) {
         if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) return;
         if (!PipesNPhysicsConfig.PIPE_LEVEL_RENDER.get()) return;
-        if (!PipesNPhysicsConfig.ENABLE_ENGINE.get()) return;
+        if (!PipesNPhysicsConfig.engineEnabled()) return;
         int capacity = PipeStore.capacityMb();
         if (capacity <= 0) return;
 

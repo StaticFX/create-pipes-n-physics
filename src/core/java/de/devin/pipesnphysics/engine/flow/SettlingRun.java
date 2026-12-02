@@ -1,19 +1,15 @@
 package de.devin.pipesnphysics.engine.flow;
 
-import de.devin.pipesnphysics.PipesNPhysicsConfig;
-import de.devin.pipesnphysics.engine.FlowSolver;
-import de.devin.pipesnphysics.engine.Solution;
-import de.devin.pipesnphysics.engine.graph.Edge;
-import de.devin.pipesnphysics.engine.graph.Node;
-import de.devin.pipesnphysics.engine.graph.PipeGeometry;
-import de.devin.pipesnphysics.engine.store.PipeGates;
-import de.devin.pipesnphysics.engine.store.PipeStore;
-import de.devin.pipesnphysics.engine.store.PipeWindow;
-import net.minecraft.core.BlockPos;
-import net.neoforged.neoforge.fluids.FluidStack;
+import de.devin.pipesnphysics.engine.core.Cell;
+import de.devin.pipesnphysics.engine.core.CellStore;
+import de.devin.pipesnphysics.engine.core.Edge;
+import de.devin.pipesnphysics.engine.core.Node;
+import de.devin.pipesnphysics.engine.core.Parcel;
+import de.devin.pipesnphysics.engine.core.PipeGeometry;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 
 /**
  * One idle (no solved flow) edge settling its stored fluid toward rest.
@@ -59,8 +55,8 @@ final class SettlingRun {
      * Never mix a gas with the solve's display heads: a gas head is INVERTED (fill − baseY, §4),
      * not an elevation, which is why the mirrored frame reads live surfaces only.
      */
-    static boolean lighterThanAir(FluidStack fluid) {
-        return !fluid.isEmpty() && fluid.getFluid().getFluidType().isLighterThanAir();
+    static boolean lighterThanAir(Parcel fluid) {
+        return fluid.lighterThanAir();
     }
     /**
      * DRAW-side hysteresis (fraction of a cell): drawing from a tank lowers its surface, which
@@ -81,9 +77,9 @@ final class SettlingRun {
 
     private final FlowNetwork network;
     private final FlowLedger ledger;
-    private final Solution solution;
+    private final Plan solution;
     private final Edge edge;
-    private final List<BlockPos> cells;
+    private final List<Cell> cells;
     /** Held/backed-up: pressure packs the line toward its ceiling but never lets it drain out. */
     private final boolean fillOnly;
     private final int rate;
@@ -91,9 +87,9 @@ final class SettlingRun {
     /** Settling a lighter-than-air gas: every elevation below reads through the mirrored frame. */
     private boolean mirrored;
     /** The fluid this run is settling — what the pipe GATES along it are asked about. */
-    private FluidStack medium = FluidStack.EMPTY;
+    private Parcel medium = Parcel.EMPTY;
 
-    SettlingRun(FlowNetwork network, FlowLedger ledger, Solution solution, Edge edge, boolean fillOnly) {
+    SettlingRun(FlowNetwork network, FlowLedger ledger, Plan solution, Edge edge, boolean fillOnly) {
         this.network = network;
         this.ledger = ledger;
         this.solution = solution;
@@ -107,7 +103,7 @@ final class SettlingRun {
     /**
      * One settle step; returns whether anything moved (the network then stays awake).
      *
-     * Every return below names itself on the ledger ({@link Solution.SettleNote}) before it goes.
+     * Every return below names itself on the ledger ({@link SettleNote}) before it goes.
      * A run that was weighed and left alone and a run no path examined both read
      * {@code solved=0 actual=0}, so without the note the difference — which is the difference
      * between correct rest and a missing code path — is visible only to a player noticing an
@@ -121,7 +117,7 @@ final class SettlingRun {
         // opposite endpoint walling it), so a water pipe touching a lava tank would just sit.
         // Checked BEFORE the gas/sealed bails, which would otherwise skip a full primed run.
         if (reactToBoundaryCollision()) {
-            ledger.note(edge, Solution.SettleNote.COLLIDED);
+            ledger.note(edge, SettleNote.COLLIDED);
             return false;
         }
 
@@ -132,7 +128,7 @@ final class SettlingRun {
         medium = settleMedium();
         mirrored = lighterThanAir(medium);
         if (mirrored && fillOnly) {
-            ledger.note(edge, Solution.SettleNote.HELD_GAS);
+            ledger.note(edge, SettleNote.HELD_GAS);
             return false;
         }
 
@@ -141,7 +137,7 @@ final class SettlingRun {
         // its sink delivering on through ({@link #primeFromPumps} degenerates to a bare
         // {@link #deliverThroughPump} — no line to pack, so it pushes straight out).
         if (cells.isEmpty()) {
-            ledger.note(edge, Solution.SettleNote.WIRE);
+            ledger.note(edge, SettleNote.WIRE);
             return primeFromPumps(NO_TARGETS);
         }
 
@@ -151,17 +147,17 @@ final class SettlingRun {
         // recede below drained the crest on every pause — invisible while a dry crest could
         // self-prime, a permanent break now that it cannot.
         if (sealedPrimedColumn()) {
-            ledger.note(edge, Solution.SettleNote.SEALED);
+            ledger.note(edge, SettleNote.SEALED);
             return false;
         }
 
         Double lineA = restingLine(edge.a(), edge.b());
         Double lineB = restingLine(edge.b(), edge.a());
         if (lineA == null && lineB == null) {
-            ledger.note(edge, Solution.SettleNote.NO_DATUM);
+            ledger.note(edge, SettleNote.NO_DATUM);
             return pooledUnderPumps();
         }
-        ledger.note(edge, Solution.SettleNote.PROFILE);
+        ledger.note(edge, SettleNote.PROFILE);
         double headA = emptyFloorCap(edge.a(), lineA != null ? lineA : lineB);
         double headB = emptyFloorCap(edge.b(), lineB != null ? lineB : lineA);
 
@@ -192,7 +188,7 @@ final class SettlingRun {
      * uses: a flowing run is a conduit under pressure, and a section standing below the SOURCE's
      * waterline is submerged and runs full, however low the far tank sits.
      */
-    boolean topUp() {
+    boolean topUp(int flowSign) {
         if (cells.isEmpty()) return false;
         // A flowing GAS run tops up in the mirrored frame: its cells pack downward from the bore
         // top toward the interface profile while the brigade flows — without this, flowing gas
@@ -206,8 +202,10 @@ final class SettlingRun {
         double headA = emptyFloorCap(edge.a(), lineA != null ? lineA : lineB);
         double headB = emptyFloorCap(edge.b(), lineB != null ? lineB : lineA);
         int[] draw = gradeTargets(headA, headB);
-        boolean moved = drawFromReservoir(draw, false);
-        moved |= drawFromReservoir(draw, true);
+        // Only from the UPSTREAM end (see shed): a flowing run's settle shapes its column, it never
+        // carries fluid against the solve.
+        boolean moved = flowSign <= 0 && drawFromReservoir(draw, true);
+        if (flowSign >= 0) moved |= drawFromReservoir(draw, false);
         return moved;
     }
 
@@ -240,7 +238,7 @@ final class SettlingRun {
         int[] target = new int[cells.size()];
         for (int i = 0; i < cells.size(); i++) {
             double line = headA + (headB - headA) * ((i + 1.0) / (cells.size() + 1));
-            target[i] = (int) Math.round(windowFillFrac(cells.get(i), line) * network.cellCapacity);
+            target[i] = fillTarget(cells.get(i), line);
         }
         return target;
     }
@@ -260,7 +258,7 @@ final class SettlingRun {
      * column is pump-driven, not gravity-shaped). A gas run keeps the plain top-up (a gas head
      * is not an elevation — deferred mirror).
      */
-    boolean shed(int depthFloorMb) {
+    boolean shed(int depthFloorMb, int flowSign) {
         if (cells.isEmpty()) return false;
         medium = settleMedium();
         mirrored = lighterThanAir(medium);
@@ -283,8 +281,15 @@ final class SettlingRun {
         int[] toA = floodedTargets(lineA, lineB, depthFloorMb, edge.a());
         int[] toB = floodedTargets(lineA, lineB, depthFloorMb, edge.b());
         if (toA == null || toB == null) return false;
-        boolean moved = pourIntoReservoir(toA, false);
-        moved |= pourIntoReservoir(toB, true);
+        // Only into the DOWNSTREAM end. The solve weighs the ends by their LIQUID surfaces and this
+        // settle by their RENDERED ones, and a Create tank draws its fluid 0.3125 − 0.5625·f above
+        // the liquid line — an offset that depends on how full it is — so two tanks that differ in
+        // height or elevation can be level to the solve and a third of a block apart here. Topping
+        // up from, or shedding into, whichever end happened to read higher then carried fluid
+        // AGAINST the solved flow, and the two circulated it forever (found by SettlePropertyTest).
+        // Restricted to the flow's own direction, the settle only shapes the moving column.
+        boolean moved = flowSign <= 0 && pourIntoReservoir(toA, false);
+        if (flowSign >= 0) moved |= pourIntoReservoir(toB, true);
         return moved;
     }
 
@@ -303,8 +308,7 @@ final class SettlingRun {
         for (int i = 0; i < cells.size(); i++) {
             double line = headA + (headB - headA) * ((i + 1.0) / (cells.size() + 1));
             if (windowFillFrac(cells.get(i), line) <= 0) return null;
-            double frac = windowFillFrac(cells.get(i), Math.max(line, endSurface));
-            target[i] = Math.max((int) Math.round(frac * network.cellCapacity), depthFloorMb);
+            target[i] = Math.max(fillTarget(cells.get(i), Math.max(line, endSurface)), depthFloorMb);
         }
         return target;
     }
@@ -321,33 +325,58 @@ final class SettlingRun {
     }
 
     /** The low edge of a cell's fluid window in-frame (liquid: window bottom; gas: minus its top). */
-    private double windowLow(BlockPos pos) {
+    private double windowLow(Cell pos) {
         return mirrored ? -(network.windowBottomY(pos) + network.windowHeight(pos))
                 : network.windowBottomY(pos);
     }
 
+    /**
+     * The mB a cell asks for with its waterline at {@code line}. A FULL target — which the draw tops
+     * off EXACTLY, with no band — switches with HYSTERESIS, the cell's own content as the memory: a
+     * cell becomes a full target only once the line clears its window's top by the settle band, and
+     * a cell already full STAYS one while the line is anywhere over the top.
+     *
+     * A single threshold flaps whenever the vessel's response to one draw moves the line back across
+     * it: a small vessel with its line right at a pipe's top tops the cell off, sinks below the
+     * threshold, the cell's target drops and it pours back — a millibucket traded forever, the
+     * network never sleeping (found by SettlePropertyTest at the top itself, then again at top +
+     * band when the band alone just moved the threshold). Below the full band the ordinary draw band
+     * governs, so a cell resting there sits at most a band short of full.
+     */
+    private int fillTarget(Cell pos, double line) {
+        double submerged = (line - windowLow(pos)) / network.windowHeight(pos);
+        if (submerged >= 1 + SETTLE_BAND) return network.cellCapacity;
+        if (submerged >= 1) {
+            CellStore cell = network.cellAt(pos);
+            if (cell != null && cell.amount() >= network.cellCapacity) return network.cellCapacity;
+        }
+        double fraction = Math.clamp(submerged, 0, 1);
+        return Math.min((int) Math.round(fraction * network.cellCapacity), network.cellCapacity - 1);
+    }
+
     /** Fraction of a cell's window past the in-frame line — the one fill↔height conversion. */
-    private double windowFillFrac(BlockPos pos, double line) {
+
+    private double windowFillFrac(Cell pos, double line) {
         return Math.clamp((line - windowLow(pos)) / network.windowHeight(pos), 0, 1);
     }
 
     /** A cell's low block edge in-frame (fall/spread comparisons: gas "falls" upward). */
-    private double cellLow(BlockPos pos) {
+    private double cellLow(Cell pos) {
         return mirrored ? -(network.cellBottomY(pos) + 1) : network.cellBottomY(pos);
     }
 
     /** A cell's centre in-frame. */
-    private double cellMid(BlockPos pos) {
+    private double cellMid(Cell pos) {
         return mirrored ? -network.cellCenterY(pos) : network.cellCenterY(pos);
     }
 
     /** The medium this run settles as: its content, the solved rest fluid, or an end reservoir's. */
-    private FluidStack settleMedium() {
-        FluidStack present = presentFluid();
+    private Parcel settleMedium() {
+        Parcel present = presentFluid();
         if (!present.isEmpty()) return present;
-        FluidStack rest = solution.restFluids().getOrDefault(edge.index(), FluidStack.EMPTY);
+        Parcel rest = solution.restFluids().getOrDefault(edge.index(), Parcel.EMPTY);
         if (!rest.isEmpty()) return rest;
-        FluidStack offered = offeredAt(edge.a());
+        Parcel offered = offeredAt(edge.a());
         return offered.isEmpty() ? offeredAt(edge.b()) : offered;
     }
 
@@ -385,14 +414,14 @@ final class SettlingRun {
         if (reservoir == null || !reservoir.isFiniteReservoir() || !reservoir.holdsFluid()) {
             return false;
         }
-        FluidStack pressed = reservoir.contents();
+        Parcel pressed = reservoir.contents();
         for (int step = 0; step < cells.size(); step++) {
             int i = fromB ? cells.size() - 1 - step : step;
-            BlockPos pos = cells.get(i);
+            Cell pos = cells.get(i);
             if (!conductsInto(i, fromB, pressed)) return false;                // gated: never meet
-            PipeStore.Store cell = network.cellAt(pos);
+            CellStore cell = network.cellAt(pos);
             if (cell == null || cell.amount() <= 0) return false;              // dry gap: no contact
-            if (FluidStack.isSameFluidSameComponents(cell.fluid(), pressed)) continue; // own column
+            if (Parcel.same(cell.fluid(), pressed)) continue; // own column
             if (!reservoir.rejects(cell.fluid())) return false;               // compatible: no react
             return network.collides(pos, cell, pressed);                      // crossing the streams
         }
@@ -412,12 +441,12 @@ final class SettlingRun {
         Reservoir b = network.reservoirAt(edge.b());
         if (!sealsItsEnd(a, cells.getFirst()) || !sealsItsEnd(b, cells.getLast())) return false;
         double crestY = Double.NEGATIVE_INFINITY;
-        for (BlockPos pos : cells) {
-            PipeStore.Store cell = network.cellAt(pos);
+        for (Cell pos : cells) {
+            CellStore cell = network.cellAt(pos);
             if (cell == null || cell.amount() < network.cellCapacity) return false;
             crestY = Math.max(crestY, network.cellCenterY(pos));
         }
-        double limit = PipesNPhysicsConfig.SUCTION_LIMIT.get();
+        double limit = network.params.suctionLimit();
         return crestY <= a.surface() + limit && crestY <= b.surface() + limit;
     }
 
@@ -427,7 +456,7 @@ final class SettlingRun {
      * opening in the tank's head space, air enters, and the column must recede (a full run
      * between two low tanks held its 250 mB forever — "the pipes hold 250 instead of equalizing").
      */
-    private boolean sealsItsEnd(Reservoir reservoir, BlockPos endCell) {
+    private boolean sealsItsEnd(Reservoir reservoir, Cell endCell) {
         return reservoir != null && reservoir.isFiniteReservoir() && reservoir.holdsFluid()
                 && reservoir.surface() > network.windowBottomY(endCell) + SURFACE_EPS;
     }
@@ -483,7 +512,7 @@ final class SettlingRun {
      * run drains into it, which is exactly what the flattened line is for.
      */
     private boolean wallsOffTheRun(Reservoir reservoir, int nodeIndex) {
-        BlockPos endCell = nodeIndex == edge.a() ? cells.getFirst() : cells.getLast();
+        Cell endCell = nodeIndex == edge.a() ? cells.getFirst() : cells.getLast();
         return surfaceOf(reservoir) <= windowLow(endCell)
                 && reservoir.takesNothing(medium.isEmpty() ? reservoir.contents() : medium);
     }
@@ -500,7 +529,7 @@ final class SettlingRun {
 
     /** What the run may RETAIN: waterline plus the barometric allowance on a broken siphon's legs. */
     private int[] retentionTargets(double headA, double headB) {
-        return hydrostaticTargets(headA, headB, PipesNPhysicsConfig.SUCTION_LIMIT.get());
+        return hydrostaticTargets(headA, headB, network.params.suctionLimit());
     }
 
     /** What the run may DRAW from a reservoir: never above the surface (air sits at a broken crest). */
@@ -545,8 +574,7 @@ final class SettlingRun {
             // nudged: a 0.05-block bump is 13% of the 6/16 bore and would settle the pipe visibly
             // ABOVE the tank (and dead-zone a run whose waterline sits just above the bore floor);
             // the mB-based SETTLE_BAND hysteresis is the anti-flap deadband, not a world-Y nudge.
-            target[i] = (int) Math.round(
-                    windowFillFrac(cells.get(i), line) * network.cellCapacity);
+            target[i] = fillTarget(cells.get(i), line);
         }
         return target;
     }
@@ -632,8 +660,7 @@ final class SettlingRun {
         if (isCrestBroken()) return retain;
         int[] target = new int[cells.size()];
         for (int i = 0; i < cells.size(); i++) {
-            target[i] = (int) Math.round(
-                    windowFillFrac(cells.get(i), endHead) * network.cellCapacity);
+            target[i] = fillTarget(cells.get(i), endHead);
         }
         return target;
     }
@@ -646,16 +673,16 @@ final class SettlingRun {
     private boolean drawFromReservoir(int[] target, boolean fromB) {
         Reservoir reservoir = network.reservoirAt(fromB ? edge.b() : edge.a());
         if (reservoir == null || !reservoir.isFiniteReservoir() || !reservoir.holdsFluid()) return false;
-        BlockPos endCell = fromB ? cells.getLast() : cells.getFirst();
+        Cell endCell = fromB ? cells.getLast() : cells.getFirst();
         if (surfaceOf(reservoir) <= windowLow(endCell)) return false;
-        FluidStack supplied = settleFluid(reservoir);
+        Parcel supplied = settleFluid(reservoir);
         for (int step = 0; step < cells.size(); step++) {
             int i = fromB ? cells.size() - 1 - step : step;
-            PipeStore.Store cell = network.cellAt(cells.get(i));
+            CellStore cell = network.cellAt(cells.get(i));
             if (cell == null || target[i] <= 0) return false; // dry-target cell: stops conducting
             // What would cross this boundary: the cell's own column where it has one, else what
             // the reservoir would put in it. A pipe gate rejecting it walls the walk right here.
-            FluidStack want = cell.amount() > 0 ? cell.fluid() : supplied;
+            Parcel want = cell.amount() > 0 ? cell.fluid() : supplied;
             if (!conductsInto(i, fromB, want)) return false;
             int deficit = target[i] - cell.amount();
             // The hysteresis band guards PARTIAL targets (they wobble with the tank's own
@@ -687,7 +714,7 @@ final class SettlingRun {
         if (reservoir == null || !reservoir.isFiniteReservoir()) return false;
         for (int step = 0; step < cells.size(); step++) {
             int i = fromB ? cells.size() - 1 - step : step;
-            PipeStore.Store cell = network.cellAt(cells.get(i));
+            CellStore cell = network.cellAt(cells.get(i));
             if (cell == null) return false;
             if (!conductsInto(i, fromB, cell.fluid())) return false; // a gate walls the pour here
             int excess = cell.amount() - target[i];
@@ -724,16 +751,16 @@ final class SettlingRun {
 
     private boolean pumpPrime(int[] target, int nodeIndex) {
         Node pump = network.graph.node(nodeIndex);
-        if (!pump.isPump() || !FlowSolver.isPumpRunning(network.level, pump)) return false;
-        BlockPos toward = PipeGeometry.adjacentCell(network.graph, edge, nodeIndex);
+        if (!pump.isPump() || !network.site.pumpRunning(pump)) return false;
+        Cell toward = PipeGeometry.adjacentCell(network.graph, edge, nodeIndex);
         if (toward == null || !toward.equals(pump.pushCell())) return false;
         // A wire outlet has no column of its own: nothing to pack, so the pump delivers straight
         // across it, carrying whatever its suction side offers.
-        if (cells.isEmpty()) return deliverThroughPump(pump, FluidStack.EMPTY);
+        if (cells.isEmpty()) return deliverThroughPump(pump, Parcel.EMPTY);
 
         boolean atA = nodeIndex == edge.a();
-        BlockPos endCell = atA ? cells.getFirst() : cells.getLast();
-        PipeStore.Store cell = network.cellAt(endCell);
+        Cell endCell = atA ? cells.getFirst() : cells.getLast();
+        CellStore cell = network.cellAt(endCell);
         if (cell == null) return false;
         int want = Math.min((atA ? target[0] : target[target.length - 1]) - cell.amount(), rate);
         // Packed to the waterline already: the pump can put nothing more IN the pipe, so it
@@ -744,7 +771,7 @@ final class SettlingRun {
         for (Edge supply : network.graph.edgesOf(nodeIndex)) {
             if (supply.index() == edge.index()) continue;
             int got = 0;
-            FluidStack fluid;
+            Parcel fluid;
             if (supply.pipes().isEmpty()) {
                 Reservoir source = network.reservoirAt(supply.other(nodeIndex));
                 if (source == null || !pumpMayDraw(source, supply, nodeIndex)) continue;
@@ -753,8 +780,8 @@ final class SettlingRun {
                 if (!endOpens(!atA, fluid)) continue;
                 got = source.drain(fluid, want);
             } else {
-                BlockPos flank = PipeGeometry.adjacentCell(network.graph, supply, nodeIndex);
-                PipeStore.Store feed = network.cellAt(flank);
+                Cell flank = PipeGeometry.adjacentCell(network.graph, supply, nodeIndex);
+                CellStore feed = network.cellAt(flank);
                 if (feed == null || feed.amount() <= 0) continue;
                 fluid = feed.fluid();
                 // A gate on either flank walls the pump exactly as it walls a run: it can neither
@@ -772,11 +799,11 @@ final class SettlingRun {
                     Reservoir behind = network.reservoirAt(supply.other(nodeIndex));
                     if (behind != null && behind.isFiniteReservoir() && behind.holdsFluid()
                             && pumpMayDraw(behind, supply, nodeIndex)
-                            && FluidStack.isSameFluidSameComponents(behind.contents(), fluid)) {
+                            && Parcel.same(behind.contents(), fluid)) {
                         got = behind.drain(fluid, want);
                     }
                 }
-                if (got <= 0) got = feed.extract(Math.min(want, feed.amount())).getAmount();
+                if (got <= 0) got = feed.extract(Math.min(want, feed.amount())).amount();
             }
             if (got > 0) {
                 cell.insert(fluid, got);
@@ -812,18 +839,18 @@ final class SettlingRun {
      * cell to pack, and a zero-cell edge has none ("why does this pump not drain the pipe behind
      * it empty" — a full suction line, a sink with room, and a spinning pump between them).
      */
-    private boolean deliverThroughPump(Node pump, FluidStack column) {
+    private boolean deliverThroughPump(Node pump, Parcel column) {
         Reservoir sink = network.reservoirAt(edge.other(pump.index()));
         if (sink == null) return false;
-        int cap = FlowSolver.pumpFlowCapMb(network.level, pump);
+        int cap = network.site.pumpFlowCapMb(pump);
 
         for (Edge supply : network.graph.edgesOf(pump.index())) {
             if (supply.index() == edge.index()) continue;
             Reservoir source = supply.pipes().isEmpty()
                     ? network.reservoirAt(supply.other(pump.index())) : null;
             if (source != null && !pumpMayDraw(source, supply, pump.index())) continue;
-            PipeStore.Store feed = source != null ? null : feedCell(supply, pump.index());
-            FluidStack fluid = column.isEmpty() ? offeredBy(source, feed) : column;
+            CellStore feed = source != null ? null : feedCell(supply, pump.index());
+            Parcel fluid = column.isEmpty() ? offeredBy(source, feed) : column;
             if (fluid.isEmpty()) continue;
             // Delivering ON THROUGH the outlet column crosses every one of its boundaries, so a
             // gate anywhere along it stops the pump as hard as a shut valve would.
@@ -833,8 +860,8 @@ final class SettlingRun {
             int got;
             if (source != null) {
                 got = source.drain(fluid, want);
-            } else if (feed != null && FluidStack.isSameFluidSameComponents(feed.fluid(), fluid)) {
-                got = feed.extract(Math.min(want, feed.amount())).getAmount();
+            } else if (feed != null && Parcel.same(feed.fluid(), fluid)) {
+                got = feed.extract(Math.min(want, feed.amount())).amount();
             } else {
                 continue;
             }
@@ -862,18 +889,18 @@ final class SettlingRun {
      * empty" ended at 4 mB in the far cell). The walk is {@link #firstWetCell}'s: it crosses
      * emptied cells but never a dry rise — nor a shut gate, here or at the pump's own flank.
      */
-    private PipeStore.Store feedCell(Edge supply, int pumpIndex) {
-        List<BlockPos> pipes = supply.pipes();
-        BlockPos wet = firstWetCell(pumpIndex == supply.a() ? pipes : pipes.reversed());
+    private CellStore feedCell(Edge supply, int pumpIndex) {
+        List<Cell> pipes = supply.pipes();
+        Cell wet = firstWetCell(pumpIndex == supply.a() ? pipes : pipes.reversed());
         if (wet == null) return null;
-        PipeStore.Store cell = network.cellAt(wet);
-        BlockPos flank = PipeGeometry.adjacentCell(network.graph, supply, pumpIndex);
+        CellStore cell = network.cellAt(wet);
+        Cell flank = PipeGeometry.adjacentCell(network.graph, supply, pumpIndex);
         return crossesPump(network.graph.node(pumpIndex), flank, cell.fluid()) ? cell : null;
     }
 
     /** Whether {@code fluid} may pass between a pump and the cell on one of its flanks. */
-    private boolean crossesPump(Node pump, BlockPos flank, FluidStack fluid) {
-        return flank != null && PipeGates.admits(network.level, flank, pump.pos(), fluid);
+    private boolean crossesPump(Node pump, Cell flank, Parcel fluid) {
+        return flank != null && network.site.admits(flank, pump.pos(), fluid);
     }
 
     /**
@@ -892,17 +919,17 @@ final class SettlingRun {
      */
     private boolean pumpMayDraw(Reservoir source, Edge supply, int pumpIndex) {
         if (source.isOpenMouth() || source.isInfiniteSource()) return true;
-        if (PipesNPhysicsConfig.PUMP_DRAIN_ANY_LEVEL.get()) return true;
-        BlockPos opening = PipeGeometry.adjacentCell(
+        if (network.params.pumpDrainAnyLevel()) return true;
+        Cell opening = PipeGeometry.adjacentCell(
                 network.graph, supply, supply.other(pumpIndex));
         return opening != null
-                && source.drawSurface() > PipeWindow.drawLipY(network.level, opening, true);
+                && source.drawSurface() > network.site.drawLipY(opening, true, false);
     }
 
     /** What one supply side of a pump has to offer: its reservoir's contents, or its feed cell's. */
-    private static FluidStack offeredBy(Reservoir source, PipeStore.Store feed) {
+    private static Parcel offeredBy(Reservoir source, CellStore feed) {
         if (source != null) return source.contents();
-        return feed != null && feed.amount() > 0 ? feed.fluid() : FluidStack.EMPTY;
+        return feed != null && feed.amount() > 0 ? feed.fluid() : Parcel.EMPTY;
     }
 
     /**
@@ -974,7 +1001,7 @@ final class SettlingRun {
     // the smart pipe"). Every move here crosses a boundary, and every boundary asks this.
 
     /** The position at run index {@code i}: a cell, or the end NODE just past either end. */
-    private BlockPos at(int i) {
+    private Cell at(int i) {
         if (i < 0) return network.graph.node(edge.a()).pos();
         if (i >= cells.size()) return network.graph.node(edge.b()).pos();
         return cells.get(i);
@@ -984,24 +1011,24 @@ final class SettlingRun {
      * Whether {@code fluid} may cross between the adjacent run positions {@code i} and {@code j}.
      * A boundary onto an END node is one-sided — only the run's own cell carries a gate there.
      */
-    private boolean conducts(int i, int j, FluidStack fluid) {
-        if (i < 0 || i >= cells.size()) return PipeGates.admits(network.level, at(j), at(i), fluid);
-        if (j < 0 || j >= cells.size()) return PipeGates.admits(network.level, at(i), at(j), fluid);
-        return PipeGates.conducts(network.level, at(i), at(j), fluid);
+    private boolean conducts(int i, int j, Parcel fluid) {
+        if (i < 0 || i >= cells.size()) return network.site.admits(at(j), at(i), fluid);
+        if (j < 0 || j >= cells.size()) return network.site.admits(at(i), at(j), fluid);
+        return network.site.conducts(at(i), at(j), fluid);
     }
 
     /** Whether {@code fluid} may cross INTO cell {@code i} from the end the walk came in from. */
-    private boolean conductsInto(int i, boolean fromB, FluidStack fluid) {
+    private boolean conductsInto(int i, boolean fromB, Parcel fluid) {
         return conducts(fromB ? i + 1 : i - 1, i, fluid);
     }
 
     /** Whether {@code fluid} may cross the opening between one END node and its own end cell. */
-    private boolean endOpens(boolean fromB, FluidStack fluid) {
+    private boolean endOpens(boolean fromB, Parcel fluid) {
         return conductsInto(fromB ? cells.size() - 1 : 0, fromB, fluid);
     }
 
     /** Whether {@code fluid} may travel this whole run, end node to end node. */
-    private boolean conductsThroughRun(FluidStack fluid) {
+    private boolean conductsThroughRun(Parcel fluid) {
         for (int boundary = 0; boundary <= cells.size(); boundary++) {
             if (!conducts(boundary - 1, boundary, fluid)) return false;
         }
@@ -1011,9 +1038,9 @@ final class SettlingRun {
     // ---------------------------------------------------------------- single moves
 
     /** Move from an above-target cell into an adjacent below-target one, rate-limited. */
-    private boolean moveTowardTargets(BlockPos fromPos, BlockPos toPos, int fromTarget, int toTarget) {
-        PipeStore.Store from = network.cellAt(fromPos);
-        PipeStore.Store to = network.cellAt(toPos);
+    private boolean moveTowardTargets(Cell fromPos, Cell toPos, int fromTarget, int toTarget) {
+        CellStore from = network.cellAt(fromPos);
+        CellStore to = network.cellAt(toPos);
         if (from == null || to == null) return false;
         int excess = from.amount() - fromTarget;
         int deficit = toTarget - to.amount();
@@ -1024,10 +1051,10 @@ final class SettlingRun {
     }
 
     /** Let a cell's above-target fluid fall into a strictly LOWER in-frame neighbour with room. */
-    private boolean fallDownhill(BlockPos fromPos, BlockPos toPos, int fromTarget) {
+    private boolean fallDownhill(Cell fromPos, Cell toPos, int fromTarget) {
         if (cellLow(fromPos) <= cellLow(toPos) + SURFACE_EPS) return false;
-        PipeStore.Store from = network.cellAt(fromPos);
-        PipeStore.Store to = network.cellAt(toPos);
+        CellStore from = network.cellAt(fromPos);
+        CellStore to = network.cellAt(toPos);
         if (from == null || to == null) return false;
         int excess = from.amount() - fromTarget;
         if (excess <= 0) return false;
@@ -1035,12 +1062,12 @@ final class SettlingRun {
     }
 
     /** Level out above-target fluid between SAME-HEIGHT neighbours (water runs flat). */
-    private boolean spreadLevel(BlockPos fromPos, BlockPos toPos, int fromTarget) {
+    private boolean spreadLevel(Cell fromPos, Cell toPos, int fromTarget) {
         if (Math.abs(cellLow(fromPos) - cellLow(toPos)) > SURFACE_EPS) {
             return false;
         }
-        PipeStore.Store from = network.cellAt(fromPos);
-        PipeStore.Store to = network.cellAt(toPos);
+        CellStore from = network.cellAt(fromPos);
+        CellStore to = network.cellAt(toPos);
         if (from == null || to == null) return false;
         int excess = from.amount() - fromTarget;
         int diff = from.amount() - to.amount();
@@ -1049,10 +1076,10 @@ final class SettlingRun {
     }
 
     /** A headless run's plain-gravity trickle (no targets: anything runs downhill in-frame). */
-    private boolean trickleDownhill(BlockPos fromPos, BlockPos toPos) {
+    private boolean trickleDownhill(Cell fromPos, Cell toPos) {
         if (cellLow(fromPos) <= cellLow(toPos) + SURFACE_EPS) return false;
-        PipeStore.Store from = network.cellAt(fromPos);
-        PipeStore.Store to = network.cellAt(toPos);
+        CellStore from = network.cellAt(fromPos);
+        CellStore to = network.cellAt(toPos);
         if (from == null || to == null) return false;
         return moveBetween(fromPos, toPos, Math.min(from.amount(), rate));
     }
@@ -1069,8 +1096,8 @@ final class SettlingRun {
         if (mouth == null || !mouth.isOpenMouth() || mouth.isInfiniteSource()) return false;
         int i = firstWetCellFrom(fromB);
         if (i < 0) return false;
-        BlockPos pos = cells.get(i);
-        PipeStore.Store cell = network.cellAt(pos);
+        Cell pos = cells.get(i);
+        CellStore cell = network.cellAt(pos);
         if (!endOpens(fromB, cell.fluid())) return false;
         double mouthY = cellMid(network.graph.node(nodeIndex).pos());
         if (mouthY > cellMid(pos) + SURFACE_EPS) {
@@ -1096,8 +1123,8 @@ final class SettlingRun {
         if (reservoir == null || !reservoir.isFiniteReservoir()) return false;
         int i = firstWetCellFrom(fromB);
         if (i < 0) return false;
-        BlockPos pos = cells.get(i);
-        PipeStore.Store cell = network.cellAt(pos);
+        Cell pos = cells.get(i);
+        CellStore cell = network.cellAt(pos);
         if (!endOpens(fromB, cell.fluid())) return false;
         double cellSurface = windowLow(pos)
                 + cell.amount() / (double) network.cellCapacity * network.windowHeight(pos);
@@ -1115,7 +1142,7 @@ final class SettlingRun {
      * with nothing to find.
      */
     private int firstWetCellFrom(boolean fromB) {
-        BlockPos wet = firstWetCell(fromB ? cells.reversed() : cells);
+        Cell wet = firstWetCell(fromB ? cells.reversed() : cells);
         return wet == null ? -1 : cells.indexOf(wet);
     }
 
@@ -1128,15 +1155,15 @@ final class SettlingRun {
      * Neither does it cross a shut GATE: an empty cell that rejects the fluid it would carry (a
      * smart pipe's filter) walls the walk off exactly as a full one would.
      */
-    private BlockPos firstWetCell(List<BlockPos> path) {
+    private Cell firstWetCell(List<Cell> path) {
         double pathFloor = Double.NEGATIVE_INFINITY;
         for (int i = 0; i < path.size(); i++) {
-            BlockPos pos = path.get(i);
-            PipeStore.Store cell = network.cellAt(pos);
+            Cell pos = path.get(i);
+            CellStore cell = network.cellAt(pos);
             if (cell == null) return null;
             if (cell.amount() > 0) {
                 if (pathFloor > windowLow(pos) + SURFACE_EPS) return null;
-                return PipeGates.conductsAlong(network.level, path.subList(0, i + 1), cell.fluid())
+                return network.site.conductsAlong(path.subList(0, i + 1), cell.fluid())
                         ? pos : null;
             }
             pathFloor = Math.max(pathFloor, windowLow(pos));
@@ -1145,18 +1172,18 @@ final class SettlingRun {
     }
 
     /** The one cell-to-cell move: rate already decided, the boundary's own gate the last word. */
-    private boolean moveBetween(BlockPos fromPos, BlockPos toPos, int amount) {
-        if (!PipeGates.conducts(network.level, fromPos, toPos, medium)) return false;
-        PipeStore.Store from = network.cellAt(fromPos);
-        PipeStore.Store to = network.cellAt(toPos);
+    private boolean moveBetween(Cell fromPos, Cell toPos, int amount) {
+        if (!network.site.conducts(fromPos, toPos, medium)) return false;
+        CellStore from = network.cellAt(fromPos);
+        CellStore to = network.cellAt(toPos);
         return from != null && to != null && from.moveInto(to, amount) > 0;
     }
 
     /** The fluid this run settles with: its own content, the solved rest fluid, or the reservoir's. */
-    private FluidStack settleFluid(Reservoir reservoir) {
-        FluidStack present = presentFluid();
+    private Parcel settleFluid(Reservoir reservoir) {
+        Parcel present = presentFluid();
         if (!present.isEmpty()) return present;
-        FluidStack rest = solution.restFluids().getOrDefault(edge.index(), FluidStack.EMPTY);
+        Parcel rest = solution.restFluids().getOrDefault(edge.index(), Parcel.EMPTY);
         if (!rest.isEmpty()) return rest;
         return offeredTo(reservoir);
     }
@@ -1177,22 +1204,22 @@ final class SettlingRun {
      * whose representative stamp only decides how a blocked run RENDERS: leaving that blank is its
      * own wrong answer, and nothing moves on it.
      */
-    private static FluidStack offeredTo(Reservoir reservoir) {
-        return reservoir.holdsOneFluid() ? reservoir.contents() : FluidStack.EMPTY;
+    private static Parcel offeredTo(Reservoir reservoir) {
+        return reservoir.holdsOneFluid() ? reservoir.contents() : Parcel.EMPTY;
     }
 
     /** What the reservoir at one end offers a dry run (nothing at a pump, junction or mouth end). */
-    private FluidStack offeredAt(int nodeIndex) {
+    private Parcel offeredAt(int nodeIndex) {
         Reservoir reservoir = network.reservoirAt(nodeIndex);
         return reservoir != null && reservoir.isFiniteReservoir() && reservoir.holdsFluid()
-                ? offeredTo(reservoir) : FluidStack.EMPTY;
+                ? offeredTo(reservoir) : Parcel.EMPTY;
     }
 
-    private FluidStack presentFluid() {
-        for (BlockPos pos : cells) {
-            PipeStore.Store cell = network.cellAt(pos);
+    private Parcel presentFluid() {
+        for (Cell pos : cells) {
+            CellStore cell = network.cellAt(pos);
             if (cell != null && cell.amount() > 0) return cell.fluid();
         }
-        return FluidStack.EMPTY;
+        return Parcel.EMPTY;
     }
 }

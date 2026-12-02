@@ -64,6 +64,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.createmod.catnip.lang.LangNumberFormat;
 import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.fluids.FluidStack;
+import net.neoforged.neoforge.fluids.capability.templates.FluidTank;
 import net.neoforged.neoforge.fluids.capability.IFluidHandler;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
@@ -556,6 +557,100 @@ public class RelayHandlerTests {
         }
         RelayDetector.clear();
         helper.succeed();
+    }
+
+    /**
+     * One pump on a header drains EVERY coke oven along it (issue #87: "the pump ignores 2"). A row
+     * of three real TFMG coke ovens stands on a pipe header that runs on through a pump into a tank;
+     * each oven's creosote tank starts at 2500 mB. Skips when TFMG is absent.
+     */
+    @GameTest(template = "network/coke_oven_row", templateNamespace = PipesNPhysics.ID, timeoutTicks = 400)
+    public static void onePumpDrainsEveryOvenOnItsHeader(GameTestHelper helper) {
+        drainOvenRow(helper, false);
+    }
+
+    /**
+     * The same row with the ovens as RELAYS — what a WORKING oven becomes, since it gains creosote on
+     * its own and the relay detector learns exactly that. Own batch: the role is global for the block.
+     */
+    @GameTest(template = "network/coke_oven_row", templateNamespace = PipesNPhysics.ID, timeoutTicks = 400,
+            batch = "ovenRelays")
+    public static void onePumpDrainsEveryRelayOvenOnItsHeader(GameTestHelper helper) {
+        drainOvenRow(helper, true);
+    }
+
+    private static void drainOvenRow(GameTestHelper helper, boolean asRelays) {
+        Block oven = BuiltInRegistries.BLOCK.get(ResourceLocation.fromNamespaceAndPath("tfmg", "coke_oven"));
+        Fluid creosote = BuiltInRegistries.FLUID.get(ResourceLocation.fromNamespaceAndPath("tfmg", "creosote"));
+        if (oven == Blocks.AIR) { helper.succeed(); return; } // TFMG not installed
+        BlockPos[] ovens = {new BlockPos(0, 2, 1), new BlockPos(1, 2, 1), new BlockPos(2, 2, 1)};
+        for (BlockPos pos : ovens) helper.setBlock(pos, oven);
+        if (asRelays) FluidHandlerApi.setRole(oven, FluidHandlerRole.RELAY);
+        helper.runAfterDelay(10, () -> {
+            for (BlockPos pos : ovens) ovenCreosote(helper, pos).setFluid(new FluidStack(creosote, 2500));
+            EngineTickHandler.markChanged(helper.getLevel(), helper.absolutePos(new BlockPos(1, 1, 1)));
+        });
+        helper.runAfterDelay(300, () -> {
+            if (asRelays) FluidHandlerApi.clearRole(oven);
+            StringBuilder left = new StringBuilder();
+            boolean stuck = false;
+            for (BlockPos pos : ovens) {
+                int amount = ovenCreosote(helper, pos).getFluidAmount();
+                left.append(' ').append(amount);
+                if (amount >= 2500) stuck = true;
+            }
+            if (stuck) {
+                helper.fail("the pump left an oven untouched (creosote left:" + left + ")"
+                        + dump(helper, new BlockPos(3, 1, 1)));
+                return;
+            }
+            helper.succeed();
+        });
+    }
+
+    private static FluidTank ovenCreosote(GameTestHelper helper, BlockPos relativePos) {
+        try {
+            Object be = helper.getBlockEntity(relativePos);
+            Object controller = be.getClass().getMethod("getController").invoke(be);
+            return (FluidTank) controller.getClass().getField("primaryTank").get(controller);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("coke oven internals moved", e);
+        }
+    }
+
+    /**
+     * A relay a running pump PUSHES into is a sink, even when it could give (issue #93: a Loconautics
+     * hose connector fed by a pump beneath it). A hose passes fluid through to its far end, so it can
+     * usually give too, and drain-priority made it a full one-way source sitting on the pump's outlet —
+     * the push had nowhere to go and nothing moved. Here both tanks of the single-pump rig are declared
+     * relays (the code twin of the relay_endpoint tag) and the OUTLET one already holds water, which is
+     * exactly what made drain-priority call it a source. The supply side, which the pump PULLS from,
+     * keeps drain-priority and stays a source. Own batch: the role is global for the block.
+     */
+    @GameTest(template = "common/single_pump", templateNamespace = PipesNPhysics.ID, timeoutTicks = 200,
+            batch = "pushedRelay")
+    public static void pumpedRelayIsASinkEvenWhenItCouldGive(GameTestHelper helper) {
+        BlockPos source = new BlockPos(0, 1, 1);
+        BlockPos sink = new BlockPos(4, 1, 1);
+        Block tank = AllBlocks.FLUID_TANK.get();
+        FluidHandlerApi.setRole(tank, FluidHandlerRole.RELAY);
+        helper.runAfterDelay(5, () -> {
+            fill(helper, source, 8000);
+            fill(helper, sink, 2000);
+        });
+        helper.runAfterDelay(120, () -> {
+            try {
+                if (amount(helper, sink) <= 2000) {
+                    helper.fail("the pump pushed nothing into a relay that could also give (sink "
+                            + amount(helper, sink) + " mB) — it was modelled as a source on the pump's outlet"
+                            + dump(helper, new BlockPos(2, 1, 1)));
+                    return;
+                }
+                helper.succeed();
+            } finally {
+                FluidHandlerApi.clearRole(tank);
+            }
+        });
     }
 
     /**

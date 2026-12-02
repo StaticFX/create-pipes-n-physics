@@ -1,5 +1,6 @@
 package de.devin.pipesnphysics.client;
 
+import de.devin.pipesnphysics.guard.FeatureGuard;
 import com.mojang.blaze3d.vertex.ByteBufferBuilder;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
@@ -123,6 +124,10 @@ public final class PumpRangeRenderer {
 
     @SubscribeEvent
     public static void onRenderLevel(RenderLevelStageEvent event) {
+        FeatureGuard.run("pump reach overlay", () -> renderLevel(event));
+    }
+
+    private static void renderLevel(RenderLevelStageEvent event) {
         // AFTER_PARTICLES (not AFTER_TRANSLUCENT_BLOCKS) so the tint draws over the in-pipe
         // fluid's own translucency instead of fighting it for sort order.
         if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES) return;

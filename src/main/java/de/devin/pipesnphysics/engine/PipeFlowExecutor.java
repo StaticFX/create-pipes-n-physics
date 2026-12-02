@@ -1,14 +1,26 @@
 package de.devin.pipesnphysics.engine;
 
-import de.devin.pipesnphysics.engine.flow.BrigadePass;
-import de.devin.pipesnphysics.engine.flow.FlowLedger;
+import com.simibubi.create.content.fluids.FluidReactions;
+import de.devin.pipesnphysics.PipesNPhysicsConfig;
+import de.devin.pipesnphysics.engine.boundary.BoundaryColumn;
+import de.devin.pipesnphysics.engine.bridge.ColumnVessel;
+import de.devin.pipesnphysics.engine.bridge.CoreGraphs;
+import de.devin.pipesnphysics.engine.bridge.FluidKinds;
+import de.devin.pipesnphysics.engine.bridge.WorldSite;
+import de.devin.pipesnphysics.engine.flow.EngineParams;
+import de.devin.pipesnphysics.engine.flow.FlowExecution;
 import de.devin.pipesnphysics.engine.flow.FlowNetwork;
-import de.devin.pipesnphysics.engine.flow.SettlePass;
+import de.devin.pipesnphysics.engine.flow.Plan;
+import de.devin.pipesnphysics.engine.flow.Vessel;
 import de.devin.pipesnphysics.engine.graph.Graph;
+import de.devin.pipesnphysics.engine.graph.Node;
+import de.devin.pipesnphysics.engine.store.PipeStore;
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
 
-import java.util.HashSet;
-import java.util.Set;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /**
  * Executes one solved tick as CONSERVED plug flow through the pipes' own stored volume
@@ -46,25 +58,51 @@ public final class PipeFlowExecutor {
     private PipeFlowExecutor() {}
 
     public static Actuals run(Level level, Graph graph, Solution solution) {
-        FlowNetwork network = new FlowNetwork(level, graph);
-        FlowLedger ledger = new FlowLedger(solution.actualFlow(), solution.settleNotes());
-
-        Set<Integer> flowed = new HashSet<>();
-        for (Solution.FlowPass pass : solution.passes()) {
-            BrigadePass brigade = new BrigadePass(network, ledger, pass);
-            flowed.addAll(brigade.flowingEdges());
-            brigade.execute();
-        }
-        new SettlePass(network, ledger, solution).execute(flowed);
-        // A pump owns no cell, so a delivery straight across a zero-cell edge would leave the
-        // client no stamp to draw a pour from; give the pump one for what it actually moved.
-        network.stampPumps(ledger);
-        network.flush();
+        FlowNetwork network = new FlowNetwork(CoreGraphs.of(graph), new WorldSite(level, graph),
+                vessels(level, graph), params());
+        FlowExecution.Outcome outcome = FlowExecution.run(network, Plan.of(solution, graph.edges().size()));
         // Any cell where two fluids were driven together this tick reacts LAST — Create's
-        // crossing-the-streams (pipe breaks, water+lava leaves cobblestone). Deferred past the
-        // flush so no pipe is broken while the passes are still reading its stored volume.
-        network.reactToCollisions();
+        // crossing-the-streams (pipe breaks, water+lava leaves cobblestone). After the flush, so no
+        // pipe is broken while the passes are still reading its stored volume; server-only (world
+        // mutation, advancement, PipeCollisionEvent); each break wakes the network so its stale
+        // cached graph is re-discovered next tick.
+        if (!level.isClientSide()) {
+            for (FlowNetwork.Collision collision : outcome.collisions()) {
+                BlockPos pos = CoreGraphs.pos(collision.pos());
+                FluidReactions.handlePipeFlowCollision(level, pos, FluidKinds.stack(collision.resident()),
+                        FluidKinds.stack(collision.incoming()));
+                EngineTickHandler.markChanged(level, pos);
+            }
+        }
+        return new Actuals(outcome.edgeMovedMb(), outcome.movedAny(), outcome.settling());
+    }
 
-        return new Actuals(ledger.edgeMovedMb(), ledger.movedAny(), ledger.settling());
+    /** The sim settings, read once per execution. */
+    public static EngineParams params() {
+        return new EngineParams(PipeStore.capacityMb(), PipesNPhysicsConfig.MAX_FLOW_PER_ENDPOINT.get(),
+                PipesNPhysicsConfig.SUCTION_LIMIT.get(), PipesNPhysicsConfig.PUMP_DRAIN_ANY_LEVEL.get(),
+                PipesNPhysicsConfig.ALLOW_MIXED_PIPE_FLUIDS.get(), PipesNPhysicsConfig.PIPE_CONDUCTANCE.get(),
+                PipesNPhysicsConfig.PIPE_FITTING_LENGTH.get(), PipesNPhysicsConfig.PUMP_PULL_HEAD_FRACTION.get());
+    }
+
+    /**
+     * Every endpoint node's vessel, resolved fresh (the world may have changed since the solve). A
+     * multiblock tank reached from several nodes resolves to ONE column identity and so ONE vessel,
+     * which is what makes its give/take budgets per tank rather than per pipe.
+     */
+    private static Map<Integer, Vessel> vessels(Level level, Graph graph) {
+        // What this network's mouths may drink this tick — the same reading the solve took.
+        MouthConditions mouths = MouthConditions.of(level, graph);
+        Map<BlockPos, Vessel> byIdentity = new LinkedHashMap<>();
+        Map<Integer, Vessel> vessels = new HashMap<>();
+        for (Node node : graph.nodes()) {
+            BoundaryColumn column = node.isHandler() ? mouths.handlerColumn(level, node)
+                    : node.isOpenEnd() ? mouths.column(level, node)
+                    : null;
+            if (column == null) continue;
+            vessels.put(node.index(), byIdentity.computeIfAbsent(column.identity(),
+                    k -> new ColumnVessel(level, column)));
+        }
+        return vessels;
     }
 }

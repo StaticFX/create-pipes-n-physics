@@ -835,7 +835,9 @@ public class ValveTests {
      * gate conducts, the brigade threads its slot, and the two tanks equalize through it. Guards
      * against the wall over-rotating into "one-way valves never conduct".
      */
-    @GameTest(template = "common/simple_fluid_leveling", templateNamespace = PipesNPhysics.ID, timeoutTicks = 400)
+    // 600 / 400 ticks: the run climbs back up into the far tank, and a climbing cell carries a full
+    // column before it delivers (2026-12-01, #84), so the first of it arrives later than it did.
+    @GameTest(template = "common/simple_fluid_leveling", templateNamespace = PipesNPhysics.ID, timeoutTicks = 600)
     public static void oneWayValveStillFlowsForward(GameTestHelper helper) {
         helper.runAfterDelay(2, () -> {
             Level level = helper.getLevel();
@@ -862,7 +864,7 @@ public class ValveTests {
                 helper.fail("a one-way valve refused flow ALONG its direction" + dump(helper, valveRel));
                 return;
             }
-            helper.runAfterDelay(200, () -> {
+            helper.runAfterDelay(400, () -> {
                 int received = amount(helper, rightTank);
                 if (received < 1000) {
                     helper.fail("forward flow through the one-way valve moved too little: "

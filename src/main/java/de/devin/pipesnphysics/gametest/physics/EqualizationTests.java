@@ -125,15 +125,23 @@ public class EqualizationTests {
         helper.runAfterDelay(300, () -> {
             int held = pipeAmount(helper, run.get(0)) + pipeAmount(helper, run.get(1));
             int inBasin = basinFluid(helper, basinPos, Fluids.WATER);
-            // It settles, it does not empty: the run keeps the film standing at the basin's own
-            // (risen) waterline, ~65 mB of the 500 it started with.
-            if (held > 150) {
-                helper.fail("the run still holds " + held + " mB above a basin that is only "
-                        + inBasin + " mB full — it cannot give its column back");
-                return;
+            // It settles, it does not empty: every cell beside the basin — the full run AND the dry
+            // one on its far side — rests at the film standing at the basin's own VISIBLE waterline,
+            // ~57 mB of a cell at the ~790 mB it ends on. Since tanks and basins are headed at their
+            // cavity surface (2026-12-01) every head here is on that one datum, so both runs agree;
+            // before, a dead-end junction read the basin's full-block liquid line and stood lower.
+            int film = 75;
+            for (BlockPos pos : List.of(run.get(0), run.get(1), new BlockPos(4, 1, 0), new BlockPos(5, 1, 0))) {
+                if (pipeAmount(helper, pos) > film) {
+                    helper.fail("the cell at " + pos.toShortString() + " still holds " + pipeAmount(helper, pos)
+                            + " mB above a basin that is only " + inBasin + " mB full — it cannot give its column back");
+                    return;
+                }
             }
-            if (inBasin < 800) {
-                helper.fail("the basin holds " + inBasin + " mB — the run's column went somewhere else");
+            int total = inBasin + held + pipeAmount(helper, new BlockPos(4, 1, 0))
+                    + pipeAmount(helper, new BlockPos(5, 1, 0));
+            if (total != 500 + 2 * PipeStore.capacityMb()) {
+                helper.fail("fluid was not conserved: basin " + inBasin + " + pipes = " + total + " mB");
                 return;
             }
             helper.succeed();
@@ -145,7 +153,9 @@ public class EqualizationTests {
      * vessels). One starts full; both must converge to equal fill at gameplay
      * speed, conserving fluid throughout.
      */
-    @GameTest(template = "common/simple_fluid_leveling", templateNamespace = PipesNPhysics.ID, timeoutTicks = 800)
+    // 1600 ticks since tanks are headed at their CAVITY surface (2026-12-01): the same volume in a
+    // shorter, wider cavity moves the level less per mB, so they equalize more slowly than they did.
+    @GameTest(template = "common/simple_fluid_leveling", templateNamespace = PipesNPhysics.ID, timeoutTicks = 1600)
     public static void tanksEqualizeAtEqualSurfaces(GameTestHelper helper) {
         BlockPos left = new BlockPos(0, 3, 0);
         BlockPos right = new BlockPos(2, 3, 0);
@@ -228,8 +238,7 @@ public class EqualizationTests {
     public static void flatEqualizedPipeKeepsFluid(GameTestHelper helper) {
         helper.runAfterDelay(2, () -> {
             List<BlockPos> tanks = new ArrayList<>();
-            for (int x = 0; x < 12; x++) for (int y = 0; y < 5; y++) for (int z = 0; z < 12; z++) {
-                BlockPos rel = new BlockPos(x, y, z);
+            for (BlockPos rel : rigCells(helper, 5)) {
                 if (helper.getBlockState(rel).is(AllBlocks.FLUID_TANK.get())) tanks.add(rel);
             }
             if (tanks.size() < 2) { helper.fail("expected 2 tanks, found " + tanks.size()); return; }
@@ -243,8 +252,8 @@ public class EqualizationTests {
             // neither drained dry nor painted full.
             helper.succeedWhen(() -> {
                 int wet = 0;
-                for (int x = 0; x < 12; x++) for (int y = 0; y < 5; y++) for (int z = 0; z < 12; z++) {
-                    if (cellMb(helper.getLevel(), helper.absolutePos(new BlockPos(x, y, z))) > 0) wet++;
+                for (BlockPos rel : rigCells(helper, 5)) {
+                    if (cellMb(helper.getLevel(), helper.absolutePos(rel)) > 0) wet++;
                 }
                 if (wet == 0) helper.fail("flat resting pipe (surface inside the cell) holds no fluid");
             });
@@ -456,10 +465,12 @@ public class EqualizationTests {
         FluidHandlerApi.declareSeparatePorts(Blocks.DIAMOND_BLOCK);
 
         helper.runAfterDelay(10, () -> {
-            // 8000 of 32000 = 25% of the block: its liquid surface stands BELOW the side pipe's
-            // 6/16 aperture lip, so the plain lip rule refuses it outright.
+            // 11000 of 32000 = 34% of the block: its liquid surface stands BELOW the side pipe's
+            // 6/16 aperture lip, so the plain lip rule refuses it outright — yet above an empty Create
+            // tank's cavity floor (5/16), so it has somewhere to drain to (25% did, before tanks were
+            // headed at their cavity surface; it now sits under that floor, which is correct).
             TestSideHandlers.machineOutputAt(machinePos)
-                    .setFluid(new FluidStack(Fluids.WATER, 8000));
+                    .setFluid(new FluidStack(Fluids.WATER, 11000));
             EngineTickHandler.markChanged(helper.getLevel(), helper.absolutePos(new BlockPos(4, 1, 1)));
         });
         helper.runAfterDelay(180, () -> {
@@ -492,8 +503,10 @@ public class EqualizationTests {
      * of mB of exhaust ({@code solved=220 actual=0} on the run, {@code give=412 take=0} on the walled
      * engine). Reported 2026-09-06, one day after the mirrored lip shipped.
      *
-     * Same fixture and the same 25% fill as the liquid case — which is the same wall, since the
-     * mirrored aperture also lands at 37.5% of the block — so only the exemption can let it give.
+     * Same fixture as the liquid case, at 30% fill: under the mirrored aperture's 37.5% (the same
+     * wall), so only the exemption can let it give — and over the 25% an EMPTY Create tank's gas
+     * head sits at since the cavity datum (its ceiling cap hangs 0.25 below the top), so there is
+     * drive at all. At 25% the two heads were exactly equal and nothing could move whatever the lip.
      * Own batch: the declaration is global. Skips when no lighter-than-air fluid is registered.
      */
     @GameTest(template = "physics/collision_u_below", templateNamespace = PipesNPhysics.ID,
@@ -515,7 +528,7 @@ public class EqualizationTests {
         FluidHandlerApi.declareSeparatePorts(Blocks.DIAMOND_BLOCK);
 
         helper.runAfterDelay(10, () -> {
-            TestSideHandlers.machineOutputAt(machinePos).setFluid(new FluidStack(gas, 8000));
+            TestSideHandlers.machineOutputAt(machinePos).setFluid(new FluidStack(gas, 9600));
             EngineTickHandler.markChanged(helper.getLevel(), helper.absolutePos(new BlockPos(4, 1, 1)));
         });
         helper.runAfterDelay(180, () -> {

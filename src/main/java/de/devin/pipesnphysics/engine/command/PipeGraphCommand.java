@@ -1,5 +1,7 @@
 package de.devin.pipesnphysics.engine.command;
 
+import de.devin.pipesnphysics.engine.bridge.FluidKinds;
+import de.devin.pipesnphysics.engine.flow.SettleNote;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.context.CommandContext;
 import com.simibubi.create.content.fluids.FluidPropagator;
@@ -9,6 +11,7 @@ import com.simibubi.create.content.fluids.pipes.VanillaFluidTargets;
 import com.simibubi.create.content.fluids.pump.PumpBlock;
 import de.devin.pipesnphysics.PipesNPhysicsConfig;
 import de.devin.pipesnphysics.compat.SableCompat;
+import de.devin.pipesnphysics.engine.NetworkQuarantine;
 import de.devin.pipesnphysics.engine.EdgeFlow;
 import de.devin.pipesnphysics.engine.EngineTickHandler;
 import de.devin.pipesnphysics.engine.FlowSolver;
@@ -353,6 +356,12 @@ public final class PipeGraphCommand {
                     + " (structurally 0). Read the §frecent§6 strip for what really moved.");
         }
         report.line(engineCadence(level, g));
+        String paused = NetworkQuarantine.describe(level, g.coverage(), level.getGameTime());
+        if (paused != null) {
+            report.line("§cPAUSED — this network threw while ticking and is set aside (fluid frozen, nothing "
+                    + "voided): §f" + paused + "§c. Breaking or placing a block on it retries at once; the "
+                    + "server log has the full error.");
+        }
         report.line(locateTarget(g, target));
         String reached = targetReach(level, g, target);
         if (reached != null) report.line(reached);
@@ -584,7 +593,7 @@ public final class PipeGraphCommand {
      * dump-only solve — so it stays quiet too.
      */
     private static String settleLine(Solution s, Edge e) {
-        Solution.SettleNote note = s.settleNotes()[e.index()];
+        SettleNote note = s.settleNotes()[e.index()];
         if (note == null) return null;
         return switch (note) {
             case NO_DATUM -> "§6settle: §7no resting line at either end, so gravity pooling"
@@ -730,8 +739,8 @@ public final class PipeGraphCommand {
         if (s.hasTransfer()) {
             for (Solution.Transfer transfer : s.transfers()) {
                 report.line(String.format("§a> %d mB %s : %s → %s",
-                        transfer.fluid().getAmount(),
-                        transfer.fluid().getHoverName().getString(),
+                        transfer.fluid().amount(),
+                        FluidKinds.stack(transfer.fluid()).getHoverName().getString(),
                         transfer.from().toShortString(), transfer.to().toShortString()));
             }
         } else {
@@ -1025,7 +1034,7 @@ public final class PipeGraphCommand {
      * mouth would draw in (empty for a plain spill outlet).
      */
     private static BoundaryColumn columnOf(ServerLevel level, MouthConditions mouths, Node n) {
-        if (n.isHandler()) return BoundaryColumn.resolve(level, n);
+        if (n.isHandler()) return mouths.handlerColumn(level, n);
         if (n.isOpenEnd()) return mouths.column(level, n);
         return null;
     }

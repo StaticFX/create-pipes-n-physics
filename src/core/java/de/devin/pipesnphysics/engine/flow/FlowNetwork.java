@@ -1,33 +1,30 @@
 package de.devin.pipesnphysics.engine.flow;
 
-import com.simibubi.create.content.fluids.FluidReactions;
-import de.devin.pipesnphysics.PipesNPhysicsConfig;
-import de.devin.pipesnphysics.compat.SableCompat;
-import de.devin.pipesnphysics.engine.EngineTickHandler;
-import de.devin.pipesnphysics.engine.MouthConditions;
-import de.devin.pipesnphysics.engine.boundary.BoundaryColumn;
-import de.devin.pipesnphysics.engine.graph.Edge;
-import de.devin.pipesnphysics.engine.graph.Graph;
-import de.devin.pipesnphysics.engine.graph.Node;
-import de.devin.pipesnphysics.engine.graph.PipeGeometry;
-import de.devin.pipesnphysics.engine.store.PipeStore;
-import de.devin.pipesnphysics.engine.store.PipeWindow;
-import net.minecraft.core.BlockPos;
-import net.minecraft.world.level.Level;
-import net.neoforged.neoforge.fluids.FluidStack;
+import de.devin.pipesnphysics.engine.core.Cell;
+import de.devin.pipesnphysics.engine.core.CellSlot;
+import de.devin.pipesnphysics.engine.core.CellStore;
+import de.devin.pipesnphysics.engine.core.Edge;
+import de.devin.pipesnphysics.engine.core.Graph;
+import de.devin.pipesnphysics.engine.core.Node;
+import de.devin.pipesnphysics.engine.core.Parcel;
+import de.devin.pipesnphysics.engine.core.PipeGeometry;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
- * One executed tick's object view of a pipe network: every pipe cell as a {@link PipeStore.Store},
+ * One executed tick's object view of a pipe network: every pipe cell as a {@link CellStore},
  * every endpoint as a {@link Reservoir}, and the junction/shut-valve buffer slots — resolved FRESH
- * from the world (it may have changed since the solve) and shared by the brigade and settle
- * phases, so per-tick endpoint budgets are enforced across both.
+ * through the {@link FlowSite} (the world may have changed since the solve) and shared by the
+ * brigade and settle phases, so per-tick endpoint budgets are enforced across both.
  *
- * A multiblock tank reached from several graph nodes resolves to ONE {@code Reservoir} (deduped
- * by column identity), which is what makes its give/take budgets per-tank rather than per-pipe.
+ * A multiblock tank reached from several graph nodes resolves to ONE {@code Reservoir} — the caller
+ * hands every such node the SAME {@link Vessel}, and reservoirs are deduped by vessel identity —
+ * which is what makes its give/take budgets per-tank rather than per-pipe.
  * Built by {@code PipeFlowExecutor.run} once per solved tick and discarded after {@link #flush()}
  * — that lifetime is what makes the budgets per-tick.
  */
@@ -51,38 +48,36 @@ public final class FlowNetwork {
                 Math.max(cellCapacity / MIN_DEPTH_DIVISOR, 1), cellCapacity);
     }
 
-    final Level level;
     final Graph graph;
+    final FlowSite site;
+    final EngineParams params;
     /** mB one pipe cell holds; 0 = pipes store nothing and every run degrades to a wire. */
-    final int cellCapacity = PipeStore.capacityMb();
+    final int cellCapacity;
 
-    private final Map<BlockPos, PipeStore.Store> cells = new HashMap<>();
+    private final Map<Cell, CellStore> cells = new HashMap<>();
     private final Map<Integer, Reservoir> reservoirs = new HashMap<>();
     /** Cells where two different fluids were driven together this tick — reacted after the flush. */
-    private final Map<BlockPos, Collision> collisions = new HashMap<>();
+    private final Map<Cell, Collision> collisions = new LinkedHashMap<>();
 
-    public FlowNetwork(Level level, Graph graph) {
-        this.level = level;
+    /** @param vessels each endpoint node's vessel; nodes reaching one physical vessel share the object */
+    public FlowNetwork(Graph graph, FlowSite site, Map<Integer, Vessel> vessels, EngineParams params) {
         this.graph = graph;
-
-        // What this network's mouths may drink this tick — the same reading the solve took.
-        MouthConditions mouths = MouthConditions.of(level, graph);
-        int maxFlow = PipesNPhysicsConfig.MAX_FLOW_PER_ENDPOINT.get();
-        Map<BlockPos, Reservoir> reservoirByIdentity = new LinkedHashMap<>();
-        for (Node node : graph.nodes()) {
-            BoundaryColumn column = node.isHandler() ? BoundaryColumn.resolve(level, node)
-                    : node.isOpenEnd() ? mouths.column(level, node)
-                    : null;
-            if (column == null) continue;
-            Reservoir reservoir = reservoirByIdentity.computeIfAbsent(column.identity(),
-                    k -> new Reservoir(level, column, maxFlow));
-            reservoirs.put(node.index(), reservoir);
+        this.site = site;
+        this.params = params;
+        this.cellCapacity = params.cellCapacity();
+        Map<Vessel, Reservoir> byVessel = new IdentityHashMap<>();
+        for (Map.Entry<Integer, Vessel> entry : vessels.entrySet()) {
+            reservoirs.put(entry.getKey(), byVessel.computeIfAbsent(entry.getValue(),
+                    vessel -> new Reservoir(vessel, params.maxFlowPerEndpoint())));
         }
     }
 
     /** The stored-fluid cell at a pipe position, or null where nothing there can hold pipe fluid. */
-    PipeStore.Store cellAt(BlockPos pos) {
-        return cells.computeIfAbsent(pos.immutable(), k -> PipeStore.at(level, k));
+    CellStore cellAt(Cell pos) {
+        return cells.computeIfAbsent(pos, k -> {
+            CellSlot slot = site.slotAt(k);
+            return slot == null ? null : new CellStore(slot, cellCapacity);
+        });
     }
 
     /** The reservoir behind a graph node, or null for pass-through nodes (pumps, junctions). */
@@ -91,7 +86,7 @@ public final class FlowNetwork {
     }
 
     /** The one-cell buffer of a junction or shut-valve node; pumps and open ends hold nothing. */
-    PipeStore.Store slotAt(int nodeIndex) {
+    CellStore slotAt(int nodeIndex) {
         if (cellCapacity <= 0) return null;
         Node node = graph.node(nodeIndex);
         if (!node.isJunction() && !node.isClosedGate()) return null;
@@ -99,8 +94,8 @@ public final class FlowNetwork {
     }
 
     /** A cell's bottom elevation in true world space (Sable-projected). */
-    double cellBottomY(BlockPos pos) {
-        return SableCompat.getWorldY(level, pos) - 0.5;
+    double cellBottomY(Cell pos) {
+        return site.centerY(pos) - 0.5;
     }
 
     // A pipe cell's stored fluid lives in — and renders in — the vertical WINDOW defined by
@@ -109,28 +104,28 @@ public final class FlowNetwork {
     // the tank waterline it equalized with and the solver never conducts through a cell drawn empty.
 
     /** The bottom of a cell's drawn fluid window in true world space. */
-    double windowBottomY(BlockPos pos) {
-        return PipeWindow.bottomY(level, pos);
+    double windowBottomY(Cell pos) {
+        return site.windowBottomY(pos);
     }
 
     /** The height of a cell's drawn fluid window: the full block for a riser, else the bore. */
-    double windowHeight(BlockPos pos) {
-        return PipeWindow.height(level, pos);
+    double windowHeight(Cell pos) {
+        return site.windowHeight(pos);
     }
 
     /** The fraction of a cell's fluid window sitting below the given surface line, clamped 0..1. */
-    double windowFill(BlockPos pos, double line) {
-        return PipeWindow.fill(level, pos, line);
+    double windowFill(Cell pos, double line) {
+        return site.windowFill(pos, line);
     }
 
     /** The draw-lip elevation of an opening through a cell (the pipe's outer shell bottom). */
-    double lipY(BlockPos pos) {
-        return PipeWindow.lipY(level, pos);
+    double lipY(Cell pos) {
+        return site.lipY(pos);
     }
 
     /** A cell's centre elevation in true world space (Sable-projected). */
-    double cellCenterY(BlockPos pos) {
-        return SableCompat.getWorldY(level, pos);
+    double cellCenterY(Cell pos) {
+        return site.centerY(pos);
     }
 
     /**
@@ -144,7 +139,7 @@ public final class FlowNetwork {
      */
     public void stampPumps(FlowLedger ledger) {
         for (Node pump : graph.pumps()) {
-            PipeStore.Store store = cellAt(pump.pos());
+            CellStore store = cellAt(pump.pos());
             if (store == null) continue;
             Edge outlet = outletEdge(pump);
             int moved = outlet == null ? 0 : ledger.edgeMovedMb()[outlet.index()];
@@ -158,7 +153,7 @@ public final class FlowNetwork {
 
     /** The edge a pump pushes INTO (its FACING flank), or null while its facing is unresolved. */
     private Edge outletEdge(Node pump) {
-        BlockPos push = pump.pushCell();
+        Cell push = pump.pushCell();
         if (push == null) return null;
         for (Edge edge : graph.edgesOf(pump.index())) {
             if (push.equals(PipeGeometry.adjacentCell(graph, edge, pump.index()))) return edge;
@@ -168,15 +163,15 @@ public final class FlowNetwork {
 
     /** Clear the scroll-animation stamps on an idle edge's cells. */
     void clearFlowStamps(Edge edge) {
-        for (BlockPos pos : edge.pipes()) {
-            PipeStore.Store cell = cellAt(pos);
+        for (Cell pos : edge.pipes()) {
+            CellStore cell = cellAt(pos);
             if (cell != null) cell.clearFlow();
         }
     }
 
     /** Send one sync per changed cell — the end of the tick. */
     public void flush() {
-        for (PipeStore.Store cell : cells.values()) {
+        for (CellStore cell : cells.values()) {
             if (cell != null) cell.flush();
         }
     }
@@ -184,7 +179,7 @@ public final class FlowNetwork {
     // ---------------------------------------------------------------- fluid collisions
 
     /** Two fluids driven together at a pipe cell: the resident one and the one pushed into it. */
-    private record Collision(FluidStack resident, FluidStack incoming) {}
+    public record Collision(Cell pos, Parcel resident, Parcel incoming) {}
 
     /**
      * Whether pipes may hold more than one fluid instead of breaking — the config's one gate, asked
@@ -193,8 +188,8 @@ public final class FlowNetwork {
      * meet: a cell still holds one fluid and a run still carries one at a time, so the second waits
      * behind the first, but sharing plumbing stops being destructive.
      */
-    static boolean mixingAllowed() {
-        return PipesNPhysicsConfig.ALLOW_MIXED_PIPE_FLUIDS.get();
+    boolean mixingAllowed() {
+        return params.allowMixedFluids();
     }
 
     /**
@@ -202,12 +197,12 @@ public final class FlowNetwork {
      * a different {@code resident} fluid — Create's "crossing the streams". Deduped per cell; applied
      * once after the flush ({@link #reactToCollisions}), so no pipe is broken mid-execution.
      */
-    void collide(BlockPos pos, FluidStack resident, FluidStack incoming) {
+    void collide(Cell pos, Parcel resident, Parcel incoming) {
         if (mixingAllowed() || resident.isEmpty() || incoming.isEmpty()
-                || FluidStack.isSameFluidSameComponents(resident, incoming)) {
+                || Parcel.same(resident, incoming)) {
             return;
         }
-        collisions.putIfAbsent(pos.immutable(), new Collision(resident.copy(), incoming.copy()));
+        collisions.putIfAbsent(pos, new Collision(pos, resident, incoming));
     }
 
     /**
@@ -215,9 +210,9 @@ public final class FlowNetwork {
      * fluid already resting there — records it for the reaction and reports true so the caller
      * moves nothing. Empty or same-fluid destinations are no collision (ordinary flow / back-up).
      */
-    boolean collides(BlockPos pos, PipeStore.Store cell, FluidStack incoming) {
+    boolean collides(Cell pos, CellStore cell, Parcel incoming) {
         if (mixingAllowed() || incoming.isEmpty() || cell.amount() <= 0
-                || FluidStack.isSameFluidSameComponents(cell.fluid(), incoming)) {
+                || Parcel.same(cell.fluid(), incoming)) {
             return false;
         }
         collide(pos, cell.fluid(), incoming);
@@ -225,19 +220,28 @@ public final class FlowNetwork {
     }
 
     /**
-     * Apply every collision recorded this tick through Create's own {@link FluidReactions}: the pipe
-     * breaks and a reactive pair leaves its block (water+lava → cobblestone), exactly the
-     * crossing-the-streams path our transport-cancel mixin removed. Server-only (world mutation,
-     * advancement, {@code PipeCollisionEvent}); each break wakes the network so the now-stale cached
-     * graph is re-discovered next tick.
+     * Every collision recorded this tick, for the game to react to AFTER the flush — Create's
+     * crossing-the-streams: the pipe breaks and a reactive pair leaves its block (water+lava →
+     * cobblestone). The colliding cell's fluid is consumed with the pipe, the one place a move is
+     * not conserved, which is why the core only records it and never applies it.
      */
-    public void reactToCollisions() {
-        if (collisions.isEmpty() || level.isClientSide()) return;
-        for (Map.Entry<BlockPos, Collision> entry : collisions.entrySet()) {
-            BlockPos pos = entry.getKey();
-            FluidReactions.handlePipeFlowCollision(level, pos, entry.getValue().resident(),
-                    entry.getValue().incoming());
-            EngineTickHandler.markChanged(level, pos);
+    public List<Collision> collisions() {
+        return new ArrayList<>(collisions.values());
+    }
+
+    /** Total mB standing in every pipe cell and junction/gate slot of the network — the pipe side of a conservation audit. */
+    public long storedMb() {
+        long total = 0;
+        for (Edge edge : graph.edges()) {
+            for (Cell pos : edge.pipes()) {
+                CellStore cell = cellAt(pos);
+                if (cell != null) total += cell.amount();
+            }
         }
+        for (Node node : graph.nodes()) {
+            CellStore slot = slotAt(node.index());
+            if (slot != null) total += slot.amount();
+        }
+        return total;
     }
 }

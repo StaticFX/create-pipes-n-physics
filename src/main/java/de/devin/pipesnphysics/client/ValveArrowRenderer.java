@@ -1,5 +1,6 @@
 package de.devin.pipesnphysics.client;
 
+import de.devin.pipesnphysics.guard.FeatureGuard;
 import com.mojang.blaze3d.vertex.ByteBufferBuilder;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
@@ -47,6 +48,10 @@ public final class ValveArrowRenderer {
 
     @SubscribeEvent
     public static void onRenderLevel(RenderLevelStageEvent event) {
+        FeatureGuard.run("valve direction arrows", () -> renderLevel(event));
+    }
+
+    private static void renderLevel(RenderLevelStageEvent event) {
         // AFTER_PARTICLES like the pump reach sleeve: draw over the in-pipe fluid, not behind it.
         if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES) return;
 

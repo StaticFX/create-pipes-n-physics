@@ -1,5 +1,6 @@
 package de.devin.pipesnphysics.client.render;
 
+import de.devin.pipesnphysics.guard.FeatureGuard;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.simibubi.create.content.fluids.tank.FluidTankBlockEntity;
@@ -12,6 +13,7 @@ import de.devin.pipesnphysics.client.FluidRenderData.FluidStyle;
 import de.devin.pipesnphysics.client.FluidRenderData.GridDims;
 import de.devin.pipesnphysics.client.FluidRenderData.SurfacePlane;
 import de.devin.pipesnphysics.client.FluidRenderData.TankBounds;
+import de.devin.pipesnphysics.compat.SableCompat;
 import dev.ryanhcode.sable.companion.ClientSubLevelAccess;
 import dev.ryanhcode.sable.companion.SableCompanion;
 import dev.ryanhcode.sable.companion.math.Pose3dc;
@@ -46,6 +48,8 @@ import java.util.Map;
  * tank of the wrong shape.
  */
 public final class TiltedTankFluid {
+    private static final String FEATURE = "tilted tank fluid";
+
     private TiltedTankFluid() {}
 
     // --- Constants ---
@@ -156,7 +160,7 @@ public final class TiltedTankFluid {
      * Also advances the per-tank fill smoothing, so it wants calling once per frame per tank.
      */
     public static Surface resolve(FluidTankBlockEntity be, float partialTicks) {
-        return resolve(be, partialTicks, true);
+        return FeatureGuard.call(FEATURE, () -> resolve(be, partialTicks, true), null);
     }
 
     /**
@@ -167,6 +171,9 @@ public final class TiltedTankFluid {
      */
     private static Surface resolve(FluidTankBlockEntity be, float partialTicks, boolean advanceSmoothing) {
         if (!PipesNPhysicsConfig.FLUID_TILT_ENABLED.get()) return null;
+        // Sable is optional: without it there are no sub-levels to tilt, and touching SableCompanion
+        // below throws NoClassDefFoundError the first time a windowed tank is drawn.
+        if (!SableCompat.isCompanionLoaded()) return null;
 
         pruneStaleWaveState();
 
@@ -281,6 +288,12 @@ public final class TiltedTankFluid {
      */
     public static boolean render(FluidTankBlockEntity be, float partialTicks, PoseStack ms,
                                  MultiBufferSource buffer, int light) {
+        // A tank that falls back to Create's own drawing is the safe answer to any failure here.
+        return FeatureGuard.call(FEATURE, () -> drawTilted(be, partialTicks, ms, buffer, light), false);
+    }
+
+    private static boolean drawTilted(FluidTankBlockEntity be, float partialTicks, PoseStack ms,
+                                      MultiBufferSource buffer, int light) {
         boolean onTheGpu = drawnOnTheGpu();
         Surface surface = resolve(be, partialTicks, !onTheGpu);
         if (surface == null) return false;

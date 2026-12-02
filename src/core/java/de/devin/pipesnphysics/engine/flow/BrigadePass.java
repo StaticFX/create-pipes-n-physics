@@ -1,14 +1,11 @@
 package de.devin.pipesnphysics.engine.flow;
 
-import de.devin.pipesnphysics.PipesNPhysicsConfig;
-import de.devin.pipesnphysics.engine.Solution;
-import de.devin.pipesnphysics.engine.graph.Edge;
-import de.devin.pipesnphysics.engine.graph.Node;
-import de.devin.pipesnphysics.engine.graph.PipeGeometry;
-import de.devin.pipesnphysics.engine.store.PipeStore;
-import de.devin.pipesnphysics.engine.store.PipeWindow;
-import net.minecraft.core.BlockPos;
-import net.neoforged.neoforge.fluids.FluidStack;
+import de.devin.pipesnphysics.engine.core.Cell;
+import de.devin.pipesnphysics.engine.core.CellStore;
+import de.devin.pipesnphysics.engine.core.Edge;
+import de.devin.pipesnphysics.engine.core.Node;
+import de.devin.pipesnphysics.engine.core.Parcel;
+import de.devin.pipesnphysics.engine.core.PipeGeometry;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -32,7 +29,7 @@ import java.util.Set;
 public final class BrigadePass {
     private final FlowNetwork network;
     private final FlowLedger ledger;
-    private final FluidStack fluid;
+    private final Parcel fluid;
     private final Map<Integer, FlowingRun> runs = new HashMap<>();
     /** The runs flowing INTO each pass-through node — the feeders a consumer may pull from. */
     private final Map<Integer, List<FlowingRun>> feedersInto = new HashMap<>();
@@ -42,7 +39,7 @@ public final class BrigadePass {
      */
     private final Map<Integer, Integer> slotArrival = new HashMap<>();
 
-    public BrigadePass(FlowNetwork network, FlowLedger ledger, Solution.FlowPass pass) {
+    public BrigadePass(FlowNetwork network, FlowLedger ledger, Plan.Pass pass) {
         this.network = network;
         this.ledger = ledger;
         this.fluid = pass.fluid();
@@ -100,7 +97,7 @@ public final class BrigadePass {
      */
     private void snapshotSlots() {
         for (Node node : network.graph.nodes()) {
-            PipeStore.Store slot = network.slotAt(node.index());
+            CellStore slot = network.slotAt(node.index());
             if (slot != null) slotArrival.put(node.index(), slot.amount());
         }
     }
@@ -116,22 +113,22 @@ public final class BrigadePass {
      * A junction/gate slot answers on the ARRIVAL snapshot, never its live level, so a manifold
      * serves every branch instead of only whichever ticks first. See {@link #snapshotSlots}.
      */
-    int pullArrivingAt(FlowingRun puller, FluidStack wanted, int amount, Set<Integer> visited) {
+    int pullArrivingAt(FlowingRun puller, Parcel wanted, int amount, Set<Integer> visited) {
         int nodeIndex = puller.upstreamNode();
         if (amount <= 0 || !visited.add(nodeIndex)) return 0;
         Reservoir reservoir = network.reservoirAt(nodeIndex);
         if (reservoir != null) return reservoir.drain(wanted, amount);
 
-        PipeStore.Store slot = network.slotAt(nodeIndex);
+        CellStore slot = network.slotAt(nodeIndex);
         if (slot != null) {
-            if (slot.amount() > 0 && !FluidStack.isSameFluidSameComponents(slot.fluid(), wanted)) {
+            if (slot.amount() > 0 && !Parcel.same(slot.fluid(), wanted)) {
                 return 0;
             }
             if (slotArrival.getOrDefault(nodeIndex, 0) < puller.flowDepth()
                     && !nothingMoreArrivesAt(nodeIndex, wanted, puller.flowDepth())) {
                 return 0;
             }
-            return slot.extract(amount).getAmount();
+            return slot.extract(amount).amount();
         }
         int got = 0;
         for (FlowingRun feeder : feedersInto.getOrDefault(nodeIndex, List.of())) {
@@ -153,7 +150,7 @@ public final class BrigadePass {
      * solve on it. Reservoir-fed runs have been relieved of exactly this since the arrived-column
      * rule shipped; this is that rule finally reaching the junction case it always excluded.
      */
-    private boolean nothingMoreArrivesAt(int nodeIndex, FluidStack wanted, int depth) {
+    private boolean nothingMoreArrivesAt(int nodeIndex, Parcel wanted, int depth) {
         return arrivingSupply(nodeIndex, wanted, depth + 1, freshVisitSet()) <= depth;
     }
 
@@ -164,15 +161,15 @@ public final class BrigadePass {
      * a slot-less pass-through forwards to its feeders, each of which answers its own stored column
      * plus its own upstream. The visited set breaks cycles exactly as the pull does.
      */
-    int arrivingSupply(int nodeIndex, FluidStack wanted, int want, Set<Integer> visited) {
+    int arrivingSupply(int nodeIndex, Parcel wanted, int want, Set<Integer> visited) {
         if (want <= 0 || !visited.add(nodeIndex)) return 0;
         Reservoir reservoir = network.reservoirAt(nodeIndex);
         if (reservoir != null) return reservoir.probeSupply(wanted, want);
 
         int got = 0;
-        PipeStore.Store slot = network.slotAt(nodeIndex);
+        CellStore slot = network.slotAt(nodeIndex);
         if (slot != null) {
-            if (slot.amount() > 0 && !FluidStack.isSameFluidSameComponents(slot.fluid(), wanted)) {
+            if (slot.amount() > 0 && !Parcel.same(slot.fluid(), wanted)) {
                 return 0;
             }
             got = Math.min(want, slot.amount());
@@ -190,12 +187,12 @@ public final class BrigadePass {
      * feeders' tails, recursing through wires. The pull that just emptied these stores guarantees
      * the room, so nothing is voided short of a handler refusing its own fluid back.
      */
-    int refundArrivingAt(int nodeIndex, FluidStack fluid, int amount, Set<Integer> visited) {
+    int refundArrivingAt(int nodeIndex, Parcel fluid, int amount, Set<Integer> visited) {
         if (amount <= 0 || !visited.add(nodeIndex)) return 0;
         Reservoir reservoir = network.reservoirAt(nodeIndex);
         if (reservoir != null) return reservoir.refund(fluid, amount);
 
-        PipeStore.Store slot = network.slotAt(nodeIndex);
+        CellStore slot = network.slotAt(nodeIndex);
         if (slot != null) return slot.insert(fluid, amount);
         int returned = 0;
         for (FlowingRun feeder : feedersInto.getOrDefault(nodeIndex, List.of())) {
@@ -264,7 +261,7 @@ public final class BrigadePass {
      * {@link Reservoir#capDrawAtLip}.
      */
     private void installLipCaps() {
-        boolean drainAny = PipesNPhysicsConfig.PUMP_DRAIN_ANY_LEVEL.get();
+        boolean drainAny = network.params.pumpDrainAnyLevel();
         Map<Reservoir, Double> lowestLip = new HashMap<>();
         for (Node node : network.graph.nodes()) {
             Reservoir reservoir = network.reservoirAt(node.index());
@@ -278,9 +275,9 @@ public final class BrigadePass {
                 if (run == null || run.upstreamNode() != node.index()) continue;
                 boolean pumpPulls = pumpPullsFrom(edge, node.index());
                 if (drainAny && pumpPulls) continue;
-                BlockPos opening = PipeGeometry.adjacentCell(network.graph, edge, node.index());
+                Cell opening = PipeGeometry.adjacentCell(network.graph, edge, node.index());
                 lowestLip.merge(reservoir,
-                        PipeWindow.drawLipY(network.level, opening, pumpPulls, gas), Math::min);
+                        network.site.drawLipY(opening, pumpPulls, gas), Math::min);
             }
         }
         lowestLip.forEach(Reservoir::capDrawAtLip);
@@ -290,7 +287,7 @@ public final class BrigadePass {
     private boolean pumpPullsFrom(Edge edge, int nodeIndex) {
         Node far = network.graph.node(edge.other(nodeIndex));
         if (!far.isPump()) return false;
-        BlockPos toward = PipeGeometry.adjacentCell(network.graph, edge, far.index());
+        Cell toward = PipeGeometry.adjacentCell(network.graph, edge, far.index());
         return toward != null && toward.equals(far.pullCell());
     }
 }

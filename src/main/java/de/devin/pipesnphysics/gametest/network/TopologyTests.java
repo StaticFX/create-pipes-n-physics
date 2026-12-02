@@ -1,5 +1,8 @@
 package de.devin.pipesnphysics.gametest.network;
 
+import de.devin.pipesnphysics.engine.bridge.CoreGraphs;
+import de.devin.pipesnphysics.engine.core.Parcel;
+import de.devin.pipesnphysics.engine.bridge.FluidKinds;
 import com.simibubi.create.AllBlocks;
 import com.simibubi.create.content.fluids.FluidPropagator;
 import com.simibubi.create.content.fluids.FluidTransportBehaviour;
@@ -196,8 +199,7 @@ public class TopologyTests {
         helper.runAfterDelay(10, () -> {
             List<BlockPos> baseTanks = new ArrayList<>();
             List<BlockPos> motors = new ArrayList<>();
-            for (int x = 0; x <= 9; x++) for (int y = 0; y <= 1; y++) for (int z = 0; z <= 2; z++) {
-                BlockPos rel = new BlockPos(x, y, z);
+            for (BlockPos rel : rigCells(helper, 2)) {
                 var st = helper.getBlockState(rel);
                 if (st.is(AllBlocks.FLUID_TANK.get())) baseTanks.add(rel);
                 else if (st.is(AllBlocks.CREATIVE_MOTOR.get())) motors.add(rel);
@@ -248,15 +250,15 @@ public class TopologyTests {
 
                     boolean withinB = false;
                     for (var t : sol.transfers()) {
-                        boolean cross = (islandA.contains(t.from()) && islandB.contains(t.to()))
-                                || (islandB.contains(t.from()) && islandA.contains(t.to()));
+                        boolean cross = (islandA.contains(CoreGraphs.pos(t.from())) && islandB.contains(CoreGraphs.pos(t.to())))
+                                || (islandB.contains(CoreGraphs.pos(t.from())) && islandA.contains(CoreGraphs.pos(t.to())));
                         if (cross) {
                             helper.fail("fluid teleported across the closed pumps: "
                                     + t.from().toShortString() + " -> " + t.to().toShortString()
                                     + dump(helper, pipeA));
                             return;
                         }
-                        if (islandB.contains(t.from()) && islandB.contains(t.to())) withinB = true;
+                        if (islandB.contains(CoreGraphs.pos(t.from())) && islandB.contains(CoreGraphs.pos(t.to()))) withinB = true;
                     }
                     if (!withinB) {
                         helper.fail("island B should move its source into its empty tank, but planned "
@@ -378,8 +380,8 @@ public class TopologyTests {
                     : sol.stalledEdges().contains(e.index()) ? " STALLED"
                     : sol.noHeadEdges().contains(e.index()) ? " NOHEAD" : "";
             Solution.Reason r = sol.edgeReasons().get(e.index());
-            boolean rest = !sol.restFluids().getOrDefault(e.index(), FluidStack.EMPTY).isEmpty();
-            boolean ef = !sol.edgeFluids().getOrDefault(e.index(), FluidStack.EMPTY).isEmpty();
+            boolean rest = !FluidKinds.stack(sol.restFluids().getOrDefault(e.index(), Parcel.EMPTY)).isEmpty();
+            boolean ef = !FluidKinds.stack(sol.edgeFluids().getOrDefault(e.index(), Parcel.EMPTY)).isEmpty();
             sb.append(String.format("GOOFY  E%-2d %d-%d len%d dir=%s%s%s rest=%b edgeFluid=%b%s%n",
                     e.index(), e.a(), e.b(), e.length(),
                     sol.edgeFlows().get(e.index()).direction(), tag, r == null ? "" : " (" + r + ")",
@@ -387,7 +389,7 @@ public class TopologyTests {
         }
         for (Solution.Transfer t : sol.transfers())
             sb.append("GOOFY  T ").append(t.from().toShortString()).append(" -> ")
-                    .append(t.to().toShortString()).append(" ").append(t.fluid().getAmount()).append("\n");
+                    .append(t.to().toShortString()).append(" ").append(t.fluid().amount()).append("\n");
         System.out.println(sb);
     }
 

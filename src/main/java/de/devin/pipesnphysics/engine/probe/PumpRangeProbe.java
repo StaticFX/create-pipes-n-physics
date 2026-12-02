@@ -1,5 +1,7 @@
 package de.devin.pipesnphysics.engine.probe;
 
+import de.devin.pipesnphysics.engine.core.Parcel;
+import de.devin.pipesnphysics.engine.bridge.FluidKinds;
 import de.devin.pipesnphysics.PipesNPhysicsConfig;
 import de.devin.pipesnphysics.compat.SableCompat;
 import de.devin.pipesnphysics.engine.FlowSolver;
@@ -75,20 +77,32 @@ public final class PumpRangeProbe {
             GraphCache.store(level, graph, now);
         }
         Node pump = graph.nodeAt(pumpPos);
-        if (pump == null || !pump.isPump() || pump.pumpFacing() == null) {
+        if (pump == null || !pump.isPump() || pump.pumpFacing() == null
+                || Pumps.strength(level, pumpPos) < 0.01) {
             return new PumpRangePayload(pumpPos, List.of());
         }
+        Solution solution = cached != null ? cached : FlowSolver.solve(level, graph);
+        return new PumpRangePayload(pumpPos, paths(level, graph, solution, pump));
+    }
 
+    /**
+     * The range paths out of both flanks of {@code pump}, walked against a solve the caller already
+     * has — the engine tick hands its own, so publishing endpoint pressure costs no second solve.
+     * Empty for a stopped pump, an unresolved facing, or a gas network.
+     */
+    public static List<PumpRangePayload.RangePath> paths(ServerLevel level, Graph graph, Solution solution,
+                                                         Node pump) {
+        BlockPos pumpPos = pump.pos();
+        if (!pump.isPump() || pump.pumpFacing() == null) return List.of();
         double rpm = Pumps.strength(level, pumpPos);
-        if (rpm < 0.01) return new PumpRangePayload(pumpPos, List.of());
+        if (rpm < 0.01) return List.of();
         double pumpHead = rpm * PipesNPhysicsConfig.PUMP_HEAD_PER_RPM.get();
         double suction = PipesNPhysicsConfig.SUCTION_LIMIT.get();
 
-        Solution solution = cached != null ? cached : FlowSolver.solve(level, graph);
         // A gas ceiling lives in buoyancy units, not world elevation (§4), so no elevation
         // margin can be read off it — the pipe goggle suppresses its lift/reach line for the
         // same reason, and a sleeve painted from that number would be confident nonsense.
-        if (carriesGas(graph, solution, pump)) return new PumpRangePayload(pumpPos, List.of());
+        if (carriesGas(graph, solution, pump)) return List.of();
 
         Double known = solution.nodeHeads().get(pump.index());
         double supplyHead = known != null ? known : pump.worldY();
@@ -122,15 +136,14 @@ public final class PumpRangeProbe {
                     seedReach.aboveSupplyAt(pump.worldY()), false));
             walker.walk(edge, pump.index(), seedPath, pull, seedFloor);
         }
-        return new PumpRangePayload(pumpPos, walker.paths);
+        return walker.paths;
     }
 
     /** Whether the pump's own branches carry a lighter-than-air fluid, resting or flowing. */
     public static boolean carriesGas(Graph graph, Solution solution, Node pump) {
         for (Edge edge : graph.edgesOf(pump.index())) {
-            if (PipeProbe.isGas(solution.edgeFluids().getOrDefault(edge.index(), FluidStack.EMPTY))
-                    || PipeProbe.isGas(
-                            solution.restFluids().getOrDefault(edge.index(), FluidStack.EMPTY))) {
+            if (solution.edgeFluids().getOrDefault(edge.index(), Parcel.EMPTY).lighterThanAir()
+                    || solution.restFluids().getOrDefault(edge.index(), Parcel.EMPTY).lighterThanAir()) {
                 return true;
             }
         }

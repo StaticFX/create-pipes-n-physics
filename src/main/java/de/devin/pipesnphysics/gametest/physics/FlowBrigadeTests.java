@@ -1,5 +1,7 @@
 package de.devin.pipesnphysics.gametest.physics;
 
+import de.devin.pipesnphysics.engine.bridge.FluidKinds;
+import de.devin.pipesnphysics.engine.flow.SettleNote;
 import com.simibubi.create.AllBlocks;
 import com.simibubi.create.content.fluids.FluidPropagator;
 import com.simibubi.create.content.fluids.FluidTransportBehaviour;
@@ -540,10 +542,9 @@ public class FlowBrigadeTests {
     public static void manifoldSlotServesAllFeeders(GameTestHelper helper) {
         var level = helper.getLevel();
         // Raze the template rig and build the manifold in its bounds (floor at y=0 stays).
-        for (int x = 0; x < 6; x++)
-            for (int y = 1; y < 4; y++)
-                for (int z = 0; z < 4; z++)
-                    helper.setBlock(new BlockPos(x, y, z), Blocks.AIR.defaultBlockState());
+        for (BlockPos rel : rigCells(helper, 4)) {
+            if (rel.getY() >= 1) helper.setBlock(rel, Blocks.AIR.defaultBlockState());
+        }
 
         // Junction row at y=2 with a full source tank ON TOP of each cell (full head, no side
         // lip), draining through one outlet corner into a single sink below.
@@ -688,8 +689,8 @@ public class FlowBrigadeTests {
             }
             FluidStack water = new FluidStack(Fluids.WATER, 1);
             Solution flowing = new Solution(flows, List.of(),
-                    List.of(new Solution.FlowPass(water, passFlow)), new int[graph.edges().size()],
-                    new Solution.SettleNote[graph.edges().size()],
+                    List.of(new Solution.FlowPass(FluidKinds.parcel(water), passFlow)), new int[graph.edges().size()],
+                    new SettleNote[graph.edges().size()],
                     Map.of(), Map.of(), Map.of(), Set.of(), Map.of(), Map.of(),
                     Set.of(), Set.of(), Set.of(), Set.of(), Map.of(), Map.of(), true);
 
@@ -806,9 +807,9 @@ public class FlowBrigadeTests {
                 passFlow[e.index()] = aToB ? rate : -rate;
             }
             Solution trickle = new Solution(flows, List.of(),
-                    List.of(new Solution.FlowPass(new FluidStack(Fluids.WATER, 1), passFlow)),
+                    List.of(new Solution.FlowPass(FluidKinds.parcel(new FluidStack(Fluids.WATER, 1)), passFlow)),
                     new int[graph.edges().size()],
-                    new Solution.SettleNote[graph.edges().size()],
+                    new SettleNote[graph.edges().size()],
                     Map.of(), Map.of(), Map.of(), Set.of(), Map.of(), Map.of(),
                     Set.of(), Set.of(), Set.of(), Set.of(), Map.of(), Map.of(), true);
 
@@ -942,9 +943,9 @@ public class FlowBrigadeTests {
                 passFlow[e.index()] = aToB ? rate : -rate;
             }
             Solution starved = new Solution(flows, List.of(),
-                    List.of(new Solution.FlowPass(new FluidStack(Fluids.WATER, 1), passFlow)),
+                    List.of(new Solution.FlowPass(FluidKinds.parcel(new FluidStack(Fluids.WATER, 1)), passFlow)),
                     new int[graph.edges().size()],
-                    new Solution.SettleNote[graph.edges().size()],
+                    new SettleNote[graph.edges().size()],
                     Map.of(), Map.of(), Map.of(), Set.of(), Map.of(), Map.of(),
                     Set.of(), Set.of(), Set.of(), Set.of(), Map.of(), Map.of(), true);
 
@@ -1054,12 +1055,8 @@ public class FlowBrigadeTests {
     /** Count pipe cells that hold stored fluid. */
     private static int pipesnphysics$countChargedPipes(GameTestHelper helper) {
         int count = 0;
-        for (int x = 0; x < 16; x++) {
-            for (int y = 0; y < 5; y++) {
-                for (int z = 0; z < 4; z++) {
-                    if (cellMb(helper.getLevel(), helper.absolutePos(new BlockPos(x, y, z))) > 0) count++;
-                }
-            }
+        for (BlockPos rel : rigCells(helper, 5)) {
+            if (cellMb(helper.getLevel(), helper.absolutePos(rel)) > 0) count++;
         }
         return count;
     }
@@ -1087,14 +1084,11 @@ public class FlowBrigadeTests {
             }
             int pipes = pipesnphysics$areaPipeContent(helper, 4, 6, 4);
             BlockPos lower = null;
-            for (int x = 0; x < 4 && lower == null; x++)
-                for (int y = 0; y < 6 && lower == null; y++)
-                    for (int z = 0; z < 4 && lower == null; z++) {
-                        BlockPos rel = new BlockPos(x, y, z);
-                        if (!rel.equals(top) && helper.getBlockState(rel).is(AllBlocks.FLUID_TANK.get())) {
-                            lower = rel;
-                        }
-                    }
+            for (BlockPos rel : rigCells(helper, 6)) {
+                if (lower == null && !rel.equals(top) && helper.getBlockState(rel).is(AllBlocks.FLUID_TANK.get())) {
+                    lower = rel;
+                }
+            }
             int lowerMb = lower == null ? 0 : amount(helper, lower);
             if (lowerMb + pipes != 8000) {
                 helper.fail("fluid lost while draining down: lower=" + lowerMb + " pipes=" + pipes);
