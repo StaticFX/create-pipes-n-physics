@@ -4,6 +4,7 @@ import com.simibubi.create.content.fluids.tank.FluidTankBlockEntity;
 import de.devin.pipesnphysics.PipesNPhysicsConfig;
 import de.devin.pipesnphysics.compat.SableCompat;
 import de.devin.pipesnphysics.compat.SablePhysicsCompat;
+import de.devin.pipesnphysics.engine.boundary.FluidTankGeometry;
 import de.devin.pipesnphysics.engine.motion.MomentumField;
 import de.devin.pipesnphysics.engine.probe.SublevelSpinProbe;
 import de.devin.pipesnphysics.physics.TankMassFormulas;
@@ -85,6 +86,8 @@ public class FluidTankMassMixin implements BlockEntitySubLevelActor {
         double fillFraction = TankMassFormulas.fillFraction(
                 fluidAmount, capacity);
 
-        SablePhysicsCompat.applyFluidWeight(subLevel, self.getBlockPos(), fillFraction, massKg, timeStep);
+        int[] size = FluidTankGeometry.extent(self);
+        SablePhysicsCompat.applyFluidWeight(subLevel, self.getBlockPos(), size[0], size[1], size[2],
+                fillFraction, massKg, timeStep);
     }
 }

@@ -654,6 +654,102 @@ public class RelayHandlerTests {
     }
 
     /**
+     * A relay standing level with a tank comes to rest (issue #95). The reporter's rig: a 1-tall tank,
+     * three pipes and a basin declared a relay, all at one elevation, no pump. A relay holding anything
+     * resolved as a brimming source with its head at its TOP, an empty one as a sink with its head at
+     * its FLOOR, so a tank whose surface stood between the two poured in, was handed it straight back,
+     * and poured in again — reversing every tick or two, forever. The tank is sampled every tick: once
+     * the rig has had time to settle it must stop changing. Own batch: the role is global for the block.
+     */
+    @GameTest(template = "physics/collision_flat_run", templateNamespace = PipesNPhysics.ID, timeoutTicks = 900,
+            batch = "relayRest")
+    public static void relayLevelWithATankComesToRest(GameTestHelper helper) {
+        BlockPos tank = new BlockPos(1, 1, 1); // tank—pipe×3—relay flat run (collision_flat_run)
+        BlockPos relay = new BlockPos(5, 1, 1);
+        Block basin = AllBlocks.BASIN.get();
+        FluidHandlerApi.setRole(basin, FluidHandlerRole.RELAY);
+        helper.setBlock(relay, basin);
+        helper.runAfterDelay(5, () -> {
+            drain(helper, tank);
+            fill(helper, tank, 2000);
+            EngineTickHandler.markChanged(helper.getLevel(), helper.absolutePos(new BlockPos(3, 1, 1)));
+        });
+        // The two level out like any pair of vessels, slowly near the end; sample well after that.
+        int from = 700;
+        int to = 800;
+        int[] tankMb = new int[to - from + 1];
+        int[] relayMb = new int[to - from + 1];
+        for (int tick = from; tick <= to; tick++) {
+            int slot = tick - from;
+            helper.runAfterDelay(tick, () -> {
+                tankMb[slot] = amount(helper, tank);
+                relayMb[slot] = basinFluid(helper, relay, Fluids.WATER);
+            });
+        }
+        helper.runAfterDelay(to + 5, () -> {
+            try {
+                int changes = 0;
+                for (int i = 1; i < tankMb.length; i++) if (tankMb[i] != tankMb[i - 1]) changes++;
+                if (changes > 0) {
+                    StringBuilder trace = new StringBuilder();
+                    for (int i = 0; i < 12; i++) trace.append(' ').append(tankMb[i]).append('/').append(relayMb[i]);
+                    helper.fail("the tank never came to rest beside a level relay: its contents changed on "
+                            + changes + " of " + (tankMb.length - 1) + " ticks (tank/relay mB:" + trace + " …)"
+                            + dump(helper, new BlockPos(3, 1, 1)));
+                    return;
+                }
+                helper.succeed();
+            } finally {
+                FluidHandlerApi.clearRole(basin);
+            }
+        });
+    }
+
+    /**
+     * The other half of issue #95's fix: fluid a relay's FAR END delivered is still handed over
+     * whatever the level beyond it — the reason relays exist. The same rig, but the basin's water is
+     * put there behind the engine's back, as a hose or a docking connector would. Only what the
+     * engine itself poured in may rest in a relay, so this water has to leave: the basin must run
+     * EMPTY at some point, which a vessel merely levelling out with the tank never does (the tank
+     * stands higher and would pour into it). Own batch: the role is global for the block.
+     */
+    @GameTest(template = "physics/collision_flat_run", templateNamespace = PipesNPhysics.ID, timeoutTicks = 400,
+            batch = "relayHandsOver")
+    public static void relayStillHandsOverWhatItsFarEndDelivered(GameTestHelper helper) {
+        BlockPos tank = new BlockPos(1, 1, 1); // tank—pipe×3—relay flat run (collision_flat_run)
+        BlockPos relay = new BlockPos(5, 1, 1);
+        Block basin = AllBlocks.BASIN.get();
+        FluidHandlerApi.setRole(basin, FluidHandlerRole.RELAY);
+        helper.setBlock(relay, basin);
+        helper.runAfterDelay(5, () -> {
+            drain(helper, tank);
+            fill(helper, tank, 2000);
+            fill(helper, relay, 600);
+            EngineTickHandler.markChanged(helper.getLevel(), helper.absolutePos(new BlockPos(3, 1, 1)));
+        });
+        int from = 10;
+        int to = 300;
+        int[] lowest = {Integer.MAX_VALUE};
+        for (int tick = from; tick <= to; tick++) {
+            helper.runAfterDelay(tick, () ->
+                    lowest[0] = Math.min(lowest[0], basinFluid(helper, relay, Fluids.WATER)));
+        }
+        helper.runAfterDelay(to + 5, () -> {
+            try {
+                if (lowest[0] > 0) {
+                    helper.fail("the relay kept fluid its far end delivered (never below " + lowest[0]
+                            + " mB of 600) — it was treated as the engine's own and left to level out"
+                            + dump(helper, new BlockPos(3, 1, 1)));
+                    return;
+                }
+                helper.succeed();
+            } finally {
+                FluidHandlerApi.clearRole(basin);
+            }
+        });
+    }
+
+    /**
      * An {@link EndpointApi} filter takes an endpoint out of the network for one fluid: the vetoed
      * tank must neither RECEIVE nor GIVE, so its contents stand exactly where they were while its
      * twin — which would otherwise equalize with it, as {@code tanksEqualizeAtEqualSurfaces} proves

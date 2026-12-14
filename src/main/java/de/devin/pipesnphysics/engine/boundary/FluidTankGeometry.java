@@ -58,6 +58,20 @@ public final class FluidTankGeometry {
         return blocks;
     }
 
+    /**
+     * The multiblock's size in blocks along x, y and z. Its controller is the lowest corner in every
+     * layout, so the tank is the box of this size standing on the controller's position.
+     */
+    public static int[] extent(FluidTankBlockEntity controller) {
+        int width = ((FluidTankAccessor) (Object) controller).pipesnphysics$getWidth();
+        int length = ((FluidTankAccessor) (Object) controller).pipesnphysics$getHeight();
+        return switch (controller.getMainConnectionAxis()) {
+            case X -> new int[] {length, width, width};
+            case Z -> new int[] {width, width, length};
+            default -> new int[] {width, length, width};
+        };
+    }
+
     /** The multiblock footprint at {@code pos}, or just {@code pos} when no resolvable tank is there. */
     public static List<BlockPos> footprint(Level level, BlockPos pos) {
         if (!(level.getBlockEntity(pos) instanceof FluidTankBlockEntity tank)) return List.of(pos);

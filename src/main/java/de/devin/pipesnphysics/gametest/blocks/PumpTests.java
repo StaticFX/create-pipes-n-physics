@@ -815,6 +815,48 @@ public class PumpTests {
     }
 
     /**
+     * On level ground a pump running under its cap is held back by its PIPE RUN, and its goggle must
+     * say so. The load breakdown used to weigh only the pump's OUTLET run against its internal
+     * conductance, so the drop along the SUCTION run had nowhere to go but "head fought": a pump
+     * between two tanks at one elevation read several blocks of lift (4.6 of 64 at 256 RPM, "capped
+     * by lift") with its pipe run at 100%. Both flank runs are pipe run; what is left is the level
+     * difference between their far ends, which on this rig is under a block and in the pump's favour.
+     */
+    @GameTest(template = "common/single_pump", templateNamespace = PipesNPhysics.ID, timeoutTicks = 100)
+    public static void pumpOnLevelGroundBlamesItsPipeRunNotLift(GameTestHelper helper) {
+        BlockPos source = new BlockPos(0, 1, 1);
+        BlockPos sink = new BlockPos(4, 1, 1);
+        BlockPos pump = new BlockPos(2, 1, 1);
+        helper.runAfterDelay(5, () -> {
+            Direction facing = helper.getBlockState(pump).getValue(PumpBlock.FACING);
+            BlockPos from = facing == Direction.EAST ? source : sink;
+            BlockPos to = facing == Direction.EAST ? sink : source;
+            drain(helper, from);
+            drain(helper, to);
+            fill(helper, from, 8000);
+            EngineTickHandler.markChanged(helper.getLevel(), helper.absolutePos(pump));
+        });
+        helper.runAfterDelay(15, () -> {
+            var probe = PipeProbe.probe(helper.getLevel(), helper.absolutePos(pump));
+            if (!probe.hasPumpLoad()) {
+                helper.fail("a running pump reported no load breakdown" + dump(helper, pump));
+                return;
+            }
+            if (probe.pumpHeadAgainst() > 1.0f) {
+                helper.fail("a pump between two level tanks reported " + probe.pumpHeadAgainst()
+                        + " blocks of lift — its suction run's friction, booked as head" + dump(helper, pump));
+                return;
+            }
+            if (probe.pumpFrictionFactor() >= 0.97f) {
+                helper.fail("the pipe run reads " + probe.pumpFrictionFactor()
+                        + " although the suction run is what holds this pump under its cap" + dump(helper, pump));
+                return;
+            }
+            helper.succeed();
+        });
+    }
+
+    /**
      * A running pump must empty a PRIMED suction line into a sink with room even when the solve
      * assembles no branch at all — the general "my source went away" case: an item drain that ran
      * dry, a tank broken off, a contraption undocked. The rig pins it by construction: the suction

@@ -10,6 +10,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.Level;
 import net.neoforged.neoforge.fluids.FluidStack;
 import net.neoforged.neoforge.fluids.capability.IFluidHandler;
+import net.neoforged.neoforge.fluids.capability.IFluidHandler.FluidAction;
 
 import java.util.HashMap;
 import java.util.HashSet;
@@ -120,7 +121,52 @@ public final class OpenEndPipes {
             map.put(spacePos.immutable(), pipe);
         }
         pipe.manageSource(level, null);
-        return pipe.provideHandler().getCapability();
+        return new Mouth(pipe, pipe.provideHandler().getCapability());
+    }
+
+    /**
+     * An open mouth's handler with its buffer and the body behind it as ONE supply.
+     *
+     * Create drinks a whole block and buffers what the caller did not ask for, and while that buffer
+     * holds anything its drain answers from the buffer alone. So the tick that finished the buffer
+     * came up short, once per block drunk: a 175 mB/t line ran 175, 175, 175, 175, 175, 124, 1. A
+     * drain the buffer cannot cover goes on into the world in the same call. The caller caps its ask
+     * at the column's yield ({@code BoundaryColumn.intakeFluid}), which is where the intake gates
+     * live, so this never drinks a body the mouth may not draw on. Fills pass straight through.
+     */
+    private record Mouth(OpenEndedPipe pipe, IFluidHandler buffer) implements IFluidHandler {
+        @Override
+        public FluidStack drain(FluidStack wanted, FluidAction action) {
+            return pastBuffer(buffer.drain(wanted, action), wanted.getAmount(), action);
+        }
+
+        @Override
+        public FluidStack drain(int amount, FluidAction action) {
+            return pastBuffer(buffer.drain(amount, action), amount, action);
+        }
+
+        /** {@code given} is what Create's drain answered; anything short of {@code wanted} was the buffer's last. */
+        private FluidStack pastBuffer(FluidStack given, int wanted, FluidAction action) {
+            int missing = wanted - given.getAmount();
+            if (given.isEmpty() || missing <= 0) return given;
+            FluidStack drunk = action.execute()
+                    ? buffer.drain(given.copyWithAmount(missing), action)
+                    : nextDrink(missing);
+            if (!FluidStack.isSameFluidSameComponents(given, drunk)) return given;
+            return given.copyWithAmount(given.getAmount() + drunk.getAmount());
+        }
+
+        /** What Create's world drain would bring in, up to {@code amount}, without drinking it. */
+        private FluidStack nextDrink(int amount) {
+            FluidStack body = ((OpenEndedPipeAccessor) pipe).pipesnphysics$removeFluidFromSpace(true);
+            return body.isEmpty() ? body : body.copyWithAmount(Math.min(amount, body.getAmount()));
+        }
+
+        @Override public int fill(FluidStack resource, FluidAction action) { return buffer.fill(resource, action); }
+        @Override public int getTanks() { return buffer.getTanks(); }
+        @Override public FluidStack getFluidInTank(int tank) { return buffer.getFluidInTank(tank); }
+        @Override public int getTankCapacity(int tank) { return buffer.getTankCapacity(tank); }
+        @Override public boolean isFluidValid(int tank, FluidStack stack) { return buffer.isFluidValid(tank, stack); }
     }
 
     /**

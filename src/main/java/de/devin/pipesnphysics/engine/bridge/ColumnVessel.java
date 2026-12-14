@@ -5,6 +5,7 @@ import de.devin.pipesnphysics.engine.boundary.BoundaryColumn;
 import de.devin.pipesnphysics.engine.boundary.HandlerRoles;
 import de.devin.pipesnphysics.engine.boundary.OpenEndPipes;
 import de.devin.pipesnphysics.engine.boundary.RelayDetector;
+import de.devin.pipesnphysics.engine.boundary.RelayLedger;
 import de.devin.pipesnphysics.engine.core.Cell;
 import de.devin.pipesnphysics.engine.core.Face;
 import de.devin.pipesnphysics.engine.core.FluidKind;
@@ -74,7 +75,9 @@ public final class ColumnVessel implements Vessel {
 
     @Override
     public void recordMoved(int signedMb) {
-        if (!level.isClientSide()) RelayDetector.recordApplied(column.accessPos(), signedMb);
+        if (level.isClientSide()) return;
+        RelayDetector.recordApplied(column.accessPos(), signedMb);
+        if (column.isRelay()) RelayLedger.record(level, column.accessPos(), signedMb);
     }
 
     @Override

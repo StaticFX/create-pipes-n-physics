@@ -652,6 +652,51 @@ public class OpenEndTests {
         });
     }
 
+    /**
+     * A mouth drinking a pool gives the same amount every tick. Create drinks a whole block and
+     * buffers what was not asked for, and its drain answers from that buffer alone while it holds
+     * anything — so the tick that finished the buffer came up short, once per block drunk (a
+     * reported 175 mB/t line ran {@code 175 175 175 175 175 124 1}). The rig is a pump pulling on a
+     * walled pool whose mouth block refills; what the mouth gave is read off its buffer.
+     */
+    @GameTest(template = "openend/pool_intake", templateNamespace = PipesNPhysics.ID, timeoutTicks = 200)
+    public static void mouthKeepsDrinkingWhenItsBufferRunsShort(GameTestHelper helper) {
+        BlockPos pump = new BlockPos(2, 2, 1);
+        BlockPos pool = new BlockPos(3, 2, 1);      // the block the pump's suction flank opens into
+        int firstSample = 40, lastSample = 160;
+
+        List<Integer> buffered = new ArrayList<>();
+        for (int tick = firstSample; tick <= lastSample; tick++) {
+            helper.runAfterDelay(tick, () -> {
+                IFluidHandler mouth = OpenEndPipes.existing(helper.getLevel(), helper.absolutePos(pool));
+                buffered.add(mouth == null ? -1 : mouth.getFluidInTank(0).getAmount());
+            });
+        }
+        helper.runAfterDelay(lastSample + 1, () -> {
+            if (buffered.contains(-1)) {
+                helper.fail("the mouth was never resolved" + dump(helper, pump));
+                return;
+            }
+            List<Integer> gave = new ArrayList<>();
+            int drinks = 0;
+            for (int i = 1; i < buffered.size(); i++) {
+                int before = buffered.get(i - 1), after = buffered.get(i);
+                if (after > before) drinks++;
+                gave.add(after <= before ? before - after : before + 1000 - after);
+            }
+            int most = gave.stream().mapToInt(Integer::intValue).max().orElse(0);
+            int least = gave.stream().mapToInt(Integer::intValue).min().orElse(0);
+            if (drinks < 2) {
+                helper.fail("the mouth drank " + drinks + " blocks in the window — nothing to judge: " + gave
+                        + dump(helper, pump));
+            } else if (least < 0.75 * most) {
+                helper.fail("the mouth gave " + least + " mB in one tick of a " + most + " mB/t line: " + gave);
+            } else {
+                helper.succeed();
+            }
+        });
+    }
+
     @GameTest(template = "physics/horizontal_mouth", templateNamespace = PipesNPhysics.ID, timeoutTicks = 100)
     public static void horizontalMouthDoesNotSuckInWater(GameTestHelper helper) {
         // horizontal_mouth: tank(1,1,1) — riser(1,2,1) — flat mouthPipe(2,2,1) whose EAST face opens

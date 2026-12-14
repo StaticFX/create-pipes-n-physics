@@ -338,9 +338,9 @@ public class PipesNPhysicsConfig {
                 .comment("Mass in kg added per bucket of fluid stored in a tank.")
                 .defineInRange("fluidMassPerBucket", 0.1, 0.001, 100.0);
         EXPERIMENTAL_TANK_COG = server
-                .comment("EXPERIMENTAL: settle the fluid's mass toward the low side of the tank by fill",
-                        "level (a fuller tank sits lower). Off still adds the mass — just at the block",
-                        "centre — so a tank's weight always shifts the contraption's centre of gravity.")
+                .comment("EXPERIMENTAL: put the fluid's weight where the fluid is — low in a part-full tank,",
+                        "and against the low side as the contraption tilts, so a half-full tank makes a",
+                        "ship list further. Off still adds the weight, at the middle of the tank.")
                 .define("experimentalTankCenterOfGravity", true);
         ENABLE_GAS_BUOYANCY = server
                 .comment("Let a tank holding a lighter-than-air fluid provide upward LIFT instead of",

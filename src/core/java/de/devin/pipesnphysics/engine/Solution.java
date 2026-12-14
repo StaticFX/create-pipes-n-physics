@@ -111,14 +111,17 @@ public record Solution(
      * A pump's operating point on its (linear) pump curve, so the goggle can show
      * what holds its throughput below the flow cap. The cap is reached only at zero
      * back-pressure through a friction-free line; flow = cap · headFactor · friction
-     * where headFactor = (headSupplied − headAgainst) / headSupplied.
+     * where headFactor = (headSupplied − headAgainst) / headSupplied. The pump is weighed
+     * together with BOTH its flank runs, suction and outlet, as one series line.
      *
      * @param headSupplied  blocks of head the pump develops (|RPM| · headPerRpm)
-     * @param headAgainst   blocks of that head fought by lift + downstream pressure;
+     * @param headAgainst   blocks of that head fought BEYOND the two flank runs — the level
+     *                      difference between their far ends, plus any downstream pressure;
      *                      NEGATIVE when gravity assists (so the goggle can show the
      *                      assist instead of mislabelling it as friction)
-     * @param frictionFactor pipe conductance / pump internal conductance, in (0, 1];
-     *                      below 1 means the connected run, not the pump, is the limit
+     * @param frictionFactor series conductance of the pump and its two flank runs / pump
+     *                      internal conductance, in (0, 1]; below 1 means the connected
+     *                      runs, not the pump, are the limit
      * @param drivingFlow   |flow| on the recorded branch, for picking the busiest
      *                      pass when several fluids could claim one pump
      */

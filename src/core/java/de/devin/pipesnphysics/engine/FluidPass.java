@@ -769,7 +769,7 @@ final class FluidPass {
                 results.edgeFluids.put(edgeIndex, sample);
             }
 
-            recordPumpLoad(meta.get(b), branches.get(b).conductance(), flow, result.active()[b]);
+            recordPumpLoad(b, result);
         }
         return active;
     }
@@ -817,26 +817,51 @@ final class FluidPass {
 
     /**
      * Capture a running pump's operating point for the goggle load breakdown.
+     * {@code G} is the series conductance of the pump with its outlet AND suction runs.
      * From {@code q = G · (emf − Δh)} the head fought is {@code Δh = emf − q/G} (left
      * UNCLAMPED: negative means gravity assists, which the goggle shows rather than
      * blaming friction), and the friction factor is {@code G / internalG} (below 1
-     * only when the pipe run, not the pump itself, caps the flow). Emitted only for a
+     * only when the pipe runs, not the pump itself, cap the flow). Emitted only for a
      * single-pump push branch carrying real flow; idle, dead-headed, and ambiguous
      * twin-pump branches are left out so the goggle shows just the bar. When several
      * fluid passes could claim one pump, the busiest (highest flow) wins so the
      * readout is deterministic.
      */
-    private void recordPumpLoad(BranchMeta branchMeta, double branchConductance, double flow,
-                                boolean branchActive) {
-        if (branchMeta.driveNode() < 0 || !branchActive) return;
+    private void recordPumpLoad(int pushBranch, NetworkSolver.Result result) {
+        BranchMeta branchMeta = meta.get(pushBranch);
+        if (branchMeta.driveNode() < 0 || !result.active()[pushBranch]) return;
         double emf = branchMeta.driveHead();
-        double drivenFlow = Math.abs(flow);
-        if (emf <= 1e-6 || branchConductance <= 1e-9 || drivenFlow <= FluidSolve.ACTIVE_FLOW_EPS) return;
-        double against = emf - drivenFlow / branchConductance;
-        double friction = Math.max(0, Math.min(1, branchConductance / branchMeta.driveInternalConductance()));
+        double outlet = branches.get(pushBranch).conductance();
+        double drivenFlow = Math.abs(result.flows()[pushBranch]);
+        if (emf <= 1e-6 || outlet <= 1e-9 || drivenFlow <= FluidSolve.ACTIVE_FLOW_EPS) return;
+        // The pump and BOTH its flank runs are one series line: the same flow crosses each (the pump
+        // node stores nothing), so the head that line consumes is flow over its series conductance.
+        // Weighing the outlet run alone booked the suction run's drop as head fought — several
+        // blocks of "lift" on level ground.
+        double run = 1 / (1 / outlet + 1 / suctionRunConductance(pushBranch, result));
+        double against = emf - drivenFlow / run;
+        double friction = Math.max(0, Math.min(1, run / branchMeta.driveInternalConductance()));
         Solution.PumpLoad load = new Solution.PumpLoad(emf, against, friction, drivenFlow);
         results.pumpLoads.merge(branchMeta.driveNode(), load,
                 (old, fresh) -> fresh.drivingFlow() > old.drivingFlow() ? fresh : old);
+    }
+
+    /**
+     * The conductance of the plain run feeding this pump's suction flank, or infinity when there is
+     * none to weigh: no active suction branch, or one that carries a head of its own (another pump
+     * or a turbine pushing into this one), whose drop is not pipe friction.
+     */
+    private double suctionRunConductance(int pushBranch, NetworkSolver.Result result) {
+        int pump = meta.get(pushBranch).driveNode();
+        for (int b = 0; b < branches.size(); b++) {
+            if (b == pushBranch || !result.active()[b]) continue;
+            Edge edge = graph.edge(meta.get(b).edgeIndex());
+            if (edge.a() != pump && edge.b() != pump) continue;
+            NetworkSolver.BranchSpec spec = branches.get(b);
+            if (spec.emf() != 0 || spec.conductance() <= 1e-9) continue;
+            return spec.conductance();
+        }
+        return Double.POSITIVE_INFINITY;
     }
 
     // ------------------------------------------------------------------ islands & signs
