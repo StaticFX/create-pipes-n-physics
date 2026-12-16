@@ -509,11 +509,8 @@ public class PipesNPhysicsConfig {
                         "near one but lets a wavy surface blend against itself at grazing angles.")
                 .define("fluidOpaque", false);
         FLYWHEEL_TANK_VISUAL = client
-                .comment("SPIKE: draw a Flywheel-instanced marker cube at every Create tank, to find out",
-                        "whether a Flywheel visual reaches a tank on a moving Sable contraption at the right",
-                        "place. Purely additive — the tank still renders itself. Not a player-facing feature,",
-                        "and default ON only while the spike is being run: turn it off before release, or",
-                        "delete it along with TankFluidVisual once the question is answered.")
+                .comment("Draw tilted tank fluid on Sable contraptions on the GPU (Flywheel). Off, or while a",
+                        "shader pack is active, the CPU renderer draws it instead.")
                 .define("flywheelTankVisual", true);
         client.pop();
         client.pop(); // sable

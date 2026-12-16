@@ -111,7 +111,7 @@ public class TankFluidVisual extends AbstractBlockEntityVisual<FluidTankBlockEnt
     }
 
     private void syncSurface(float partialTick) {
-        boolean on = PipesNPhysicsConfig.FLYWHEEL_TANK_VISUAL.get();
+        boolean on = TiltedTankFluid.drawnOnTheGpu();
 
         TiltedTankFluid.Surface resolved = on ? TiltedTankFluid.resolve(blockEntity, partialTick) : null;
         // The marker tracks the SURFACE, not the tank: drawn beside every tank it said nothing, since a

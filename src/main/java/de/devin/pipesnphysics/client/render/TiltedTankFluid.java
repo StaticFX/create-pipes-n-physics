@@ -149,9 +149,12 @@ public final class TiltedTankFluid {
      * Note the CPU path still RESOLVES a claimed tank, only to throw the answer away — that is the seam
      * to tighten before the two are ever measured against each other. It skips the meshing, which is
      * where all the cost actually is.
+     *
+     * Never under a shader pack: a bridge like Colorwheel keeps Flywheel on there, and our tank
+     * programs run out of texture units in the pack's passes, so the CPU path draws instead.
      */
-    private static boolean drawnOnTheGpu() {
-        return PipesNPhysicsConfig.FLYWHEEL_TANK_VISUAL.get() && BackendManager.isBackendOn();
+    public static boolean drawnOnTheGpu() {
+        return PipesNPhysicsConfig.FLYWHEEL_TANK_VISUAL.get() && BackendManager.isBackendOn() && !ShaderPacks.active();
     }
 
     /**
