@@ -10,6 +10,7 @@ import de.devin.pipesnphysics.engine.boundary.FluidCaps;
 import de.devin.pipesnphysics.engine.boundary.FluidTankGeometry;
 import de.devin.pipesnphysics.engine.boundary.OpenEndPipes;
 import de.devin.pipesnphysics.engine.boundary.RelayDetector;
+import de.devin.pipesnphysics.engine.boundary.RelayLedger;
 import de.devin.pipesnphysics.engine.graph.GraphCache;
 import de.devin.pipesnphysics.engine.pump.Pumps;
 import de.devin.pipesnphysics.engine.store.PipeStore;
@@ -63,6 +64,7 @@ public final class NetworkEditHandler {
             OpenEndPipes.forgetPulley(level, event.getPos());
             // Drop any learned relay role, so a tank placed here does not inherit the demotion.
             RelayDetector.forget(event.getPos());
+            RelayLedger.forget(event.getPos());
             wakeAround(level, event.getPos());
         }
     }

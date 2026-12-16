@@ -13,6 +13,7 @@ import de.devin.pipesnphysics.engine.core.CoreLog;
 import de.devin.pipesnphysics.guard.FeatureGuard;
 import de.devin.pipesnphysics.engine.boundary.OpenEndPipes;
 import de.devin.pipesnphysics.engine.boundary.RelayDetector;
+import de.devin.pipesnphysics.engine.boundary.RelayLedger;
 import de.devin.pipesnphysics.engine.command.PipeGraphCommand;
 import de.devin.pipesnphysics.engine.graph.GraphCache;
 import de.devin.pipesnphysics.engine.net.EnginePackets;
@@ -95,6 +96,7 @@ public class PipesNPhysics {
             EngineTickHandler.clear();
             OpenEndPipes.clear();
             RelayDetector.clear();
+            RelayLedger.clear();
             EndpointPressure.clear();
             PipeContentCarry.clear();
             TestSideHandlers.clear();

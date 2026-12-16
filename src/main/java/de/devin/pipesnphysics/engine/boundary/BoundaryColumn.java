@@ -76,6 +76,8 @@ public final class BoundaryColumn {
     private Direction accessFace;
     /** Classified once here at resolve time, so the executor never re-probes the block entity. */
     private boolean hosePulley;
+    /** A relay endpoint, so what the engine moves through it is kept in the {@link RelayLedger}. */
+    private boolean relay;
     /** A Create fluid tank, whose fluid is DRAWN inset (see {@link #renderedSurface()}). */
     private boolean tankRender;
     /** This column GIVES from any level: an open bowl, or a machine port (see {@link #drawSurface()}). */
@@ -181,9 +183,20 @@ public final class BoundaryColumn {
         // A relay endpoint (a docking connector, a hose) moves fluid through its own logic, so modelling
         // its tiny buffer as a surface-elevation capacitor makes the solver call it "balanced" and refuse
         // to drain it (the equalization stall). Resolve it drain-priority and bottomless instead — exactly
-        // like a hose pulley — so it is a one-way SOURCE while it holds fluid and a one-way SINK while
-        // empty. See HandlerRoles#isRelayEndpoint.
-        if (HandlerRoles.isRelayEndpoint(level, pos)) return relayEndpoint(level, pos, face, cap, pushedInto);
+        // like a hose pulley — so it is a one-way SOURCE while it holds fluid its far end sent and a
+        // one-way SINK while empty. Holding only what the engine itself poured in, it is the plain
+        // vessel below (see relayEndpoint). See HandlerRoles#isRelayEndpoint.
+        if (HandlerRoles.isRelayEndpoint(level, pos)) {
+            BoundaryColumn endpoint = relayEndpoint(level, pos, face, cap, pushedInto);
+            if (endpoint != null) return endpoint;
+            BoundaryColumn vessel = resolveVessel(level, pos, face, cap);
+            return vessel == null ? null : vessel.asRelay();
+        }
+        return resolveVessel(level, pos, face, cap);
+    }
+
+    /** A handler as the vessel it is: a Create multiblock tank, a hose pulley, or a generic handler. */
+    private static BoundaryColumn resolveVessel(Level level, BlockPos pos, Direction face, IFluidHandler cap) {
         // The Create-tank path applies only to blocks that BEHAVE like Create tanks: one shared
         // side-agnostic handler over the multiblock inventory. A SIDE-SPECIFIC derivative (TFMG's
         // blast stove extends FluidTankBlockEntity but serves a different two-tank combined wrapper
@@ -349,6 +362,12 @@ public final class BoundaryColumn {
      * SINK. Either way it is NOT a finite reservoir, so it never surface-equalizes or lip-gates — the
      * engine drains a receiving connector and fills a sending one on demand, and the real per-tick
      * volume is clamped later by the handler's own drain/fill (which enforces the mod's pairing gate).
+     *
+     * Returns NULL for a relay holding only what the engine itself delivered ({@link RelayLedger}):
+     * that fluid is not on its way anywhere, so the relay is then the plain vessel its handler
+     * describes. Calling it a source handed the fluid straight back with its head at the relay's TOP,
+     * an empty relay took it again with its head at the FLOOR, and a tank whose surface stood between
+     * the two traded it back and forth every tick or two without end (issue #95).
      */
     private static BoundaryColumn relayEndpoint(Level level, BlockPos pos, Direction face, IFluidHandler cap,
                                                 boolean pushedInto) {
@@ -359,16 +378,28 @@ public final class BoundaryColumn {
         // moved (a Loconautics hose connector fed by a pump beneath it, issue #93). The pump decides
         // the direction; with no pump pushing in, drain-priority stands (a docking connector fed by
         // its pair on the other ship).
-        if (pushedInto) return bottomlessSink(pos, baseY).accessFace(face);
+        if (pushedInto) return bottomlessSink(pos, baseY).accessFace(face).asRelay();
         FluidStack drainable = cap.drain(Integer.MAX_VALUE, FluidAction.SIMULATE);
         // The access face MUST ride onto the column: a relay can be side-specific (a block that produces a
         // fluid on ONE face — a coke oven's CO2 on top — while its null side exposes a different, empty tank).
         // Without it, the column reads the right fluid through `cap` here but `handler(level)` later resolves
         // the null side and drains nothing (a SOURCE_DRY stall — solved flow, no transfer).
-        if (!drainable.isEmpty()) {
-            return brimmingSource(pos, baseY, drainable).accessFace(face);
-        }
-        return bottomlessSink(pos, baseY).accessFace(face);
+        int held = relayHeldMb(cap, drainable);
+        int own = RelayLedger.ownShare(level, pos, held);
+        if (drainable.isEmpty()) return bottomlessSink(pos, baseY).accessFace(face).asRelay();
+        if (held > own) return brimmingSource(pos, baseY, drainable).accessFace(face).asRelay();
+        return null;
+    }
+
+    /**
+     * What a relay holds: the most of what it would hand over at once and what its tanks report.
+     * Both are asked because either can under-read — a handler may cap one drain, and a wrapper that
+     * only implements the amount-based drain reports empty tanks (see {@link #drainMatching}).
+     */
+    private static int relayHeldMb(IFluidHandler cap, FluidStack drainable) {
+        int inTanks = 0;
+        for (int tank = 0; tank < cap.getTanks(); tank++) inTanks += cap.getFluidInTank(tank).getAmount();
+        return Math.max(drainable.getAmount(), inTanks);
     }
 
     /**
@@ -437,16 +468,28 @@ public final class BoundaryColumn {
      * PROJECTED world block (mirroring spill, which goes to the world); and finally, when
      * {@code ENABLE_CROSS_LEVEL_PIPING} is on, the corresponding block on any OTHER Sable level
      * whose bounds overlap the mouth (ship A drinking a source on ship B, or a contraption over the
-     * dimension, or the dimension over a contraption). Residual already
-     * pulled into the pipe's buffer short-circuits everything. Finite intake works on sub-levels and
+     * dimension, or the dimension over a contraption). Finite intake works on sub-levels and
      * across contraptions too: the drain (OpenEndedPipeMixin) consumes a finite source and leaves a
      * lake, so it can no longer mint fluid.
+     *
+     * Residual a previous drink left in the pipe's buffer is owed whatever the gates say, and it is
+     * ONE supply with the body behind it: the amount returned is what the mouth can give this tick,
+     * the residual plus the next drink. Reporting the residual alone capped the tick that finished
+     * the buffer at its last few mB, once per block drunk.
      */
     private static FluidStack intakeFluid(Level level, BlockPos space, Direction openFace,
                                           boolean networkSpilled, boolean verticalMouth) {
         if (!PipesNPhysicsConfig.ENABLE_OPEN_END_INTAKE.get()) return FluidStack.EMPTY;
         FluidStack residual = OpenEndPipes.bufferedIntake(level, space);
-        if (!residual.isEmpty()) return residual;
+        FluidStack body = drinkableBody(level, space, openFace, networkSpilled, verticalMouth);
+        if (residual.isEmpty()) return body;
+        return FluidStack.isSameFluidSameComponents(residual, body)
+                ? residual.copyWithAmount(residual.getAmount() + body.getAmount()) : residual;
+    }
+
+    /** What the next drink would bring in, from whichever body the mouth may draw on, or EMPTY. */
+    private static FluidStack drinkableBody(Level level, BlockPos space, Direction openFace,
+                                            boolean networkSpilled, boolean verticalMouth) {
         FluidStack local = drinkableSource(level, space, networkSpilled, verticalMouth);
         if (!local.isEmpty()) return OpenEndPipes.asCreateDrains(level, space, openFace, local);
         BlockPos out = worldOutputPos(level, space);
@@ -714,6 +757,16 @@ public final class BoundaryColumn {
 
     private BoundaryColumn asHosePulley() {
         this.hosePulley = true;
+        return this;
+    }
+
+    /** Whether this endpoint is a relay, in whichever of its three shapes it resolved this tick. */
+    public boolean isRelay() {
+        return relay;
+    }
+
+    private BoundaryColumn asRelay() {
+        this.relay = true;
         return this;
     }
 

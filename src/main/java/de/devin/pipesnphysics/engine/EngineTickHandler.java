@@ -4,6 +4,7 @@ import com.simibubi.create.foundation.blockEntity.SmartBlockEntity;
 import de.devin.pipesnphysics.PipesNPhysicsConfig;
 import de.devin.pipesnphysics.compat.SableCompat;
 import de.devin.pipesnphysics.engine.boundary.RelayDetector;
+import de.devin.pipesnphysics.engine.boundary.RelayLedger;
 import de.devin.pipesnphysics.engine.graph.Graph;
 import de.devin.pipesnphysics.engine.graph.GraphBuilder;
 import de.devin.pipesnphysics.engine.graph.GraphCache;
@@ -179,6 +180,7 @@ public final class EngineTickHandler {
                 MomentumField.sweep(swept);
                 CentrifugeField.sweep(swept);
                 RelayDetector.sweep(swept);
+                RelayLedger.sweep(swept);
             });
         }
         if (PipesNPhysicsConfig.DEBUG_SUBLEVEL_SPIN.get()) {
