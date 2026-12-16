@@ -20,6 +20,7 @@ import de.devin.pipesnphysics.client.PipeStatusText;
 import de.devin.pipesnphysics.display.PipeDisplayMetric;
 import de.devin.pipesnphysics.engine.EdgeFlow;
 import de.devin.pipesnphysics.engine.EngineTickHandler;
+import de.devin.pipesnphysics.engine.bridge.FluidKinds;
 import de.devin.pipesnphysics.engine.FlowSolver;
 import de.devin.pipesnphysics.engine.FluidEngine;
 import de.devin.pipesnphysics.engine.PipeFlowExecutor;
@@ -78,6 +79,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import de.devin.pipesnphysics.PipesNPhysics;
+import de.devin.pipesnphysics.TestFluidVariants;
 import de.devin.pipesnphysics.TestSideHandlers;
 import static de.devin.pipesnphysics.gametest.GameTestSupport.*;
 
@@ -341,6 +343,77 @@ public class CollisionTests {
             var state = helper.getBlockState(lavaCell);
             if (!state.is(Blocks.COBBLESTONE)) {
                 helper.fail("water + lava collided but left " + state + " instead of cobblestone");
+                return;
+            }
+            helper.succeed();
+        });
+    }
+
+    /** Cold water pushed into a run of warm water flows instead of colliding with itself (#96, CROWNS). */
+    @GameTest(template = "physics/collision_flat_run", templateNamespace = PipesNPhysics.ID, timeoutTicks = 160)
+    public static void waterAtAnotherTemperatureIsStillWater(GameTestHelper helper) {
+        BlockPos source = new BlockPos(1, 1, 1); // tank—pipe×3—tank flat run (collision_flat_run)
+        BlockPos sink = new BlockPos(5, 1, 1);
+        int cell = PipeStore.capacityMb();
+        FluidStack warm = TestFluidVariants.warm(Fluids.WATER, cell, 360f);
+        if (!FluidStack.isSameFluidSameComponents(warm, new FluidStack(Fluids.WATER, cell))
+                || FluidStack.hashFluidAndComponents(warm) == FluidStack.hashFluidAndComponents(new FluidStack(Fluids.WATER, cell))) {
+            helper.fail("the dev sameness mixin is not applied — this test would be vacuous");
+            return;
+        }
+
+        helper.runAfterDelay(5, () -> {
+            fillFluid(helper, source, Fluids.WATER, 8000);
+            for (int x = 2; x <= 4; x++) {
+                BlockPos rel = new BlockPos(x, 1, 1);
+                PipeStore.Store store = PipeStore.at(helper.getLevel(), helper.absolutePos(rel));
+                if (store == null) {
+                    helper.fail("no pipe store at " + rel.toShortString());
+                    return;
+                }
+                store.insert(warm.copy(), cell);
+                store.flush();
+            }
+            EngineTickHandler.markChanged(helper.getLevel(), helper.absolutePos(new BlockPos(3, 1, 1)));
+        });
+        helper.runAfterDelay(140, () -> {
+            for (int x = 2; x <= 4; x++) {
+                BlockPos rel = new BlockPos(x, 1, 1);
+                if (FluidPropagator.getPipe(helper.getLevel(), helper.absolutePos(rel)) == null) {
+                    helper.fail("the pipe at " + rel.toShortString() + " broke — warm and cold water collided");
+                    return;
+                }
+            }
+            int delivered = amount(helper, sink);
+            if (delivered <= 0) {
+                helper.fail("no water reached the sink — the warm run walled the cold supply");
+                return;
+            }
+            helper.succeed();
+        });
+    }
+
+    /** Warm water keeps its own temperature through the pipes, not its kind's first-seen one (#96). */
+    @GameTest(template = "physics/collision_flat_run", templateNamespace = PipesNPhysics.ID, timeoutTicks = 160)
+    public static void warmWaterArrivesWarm(GameTestHelper helper) {
+        BlockPos source = new BlockPos(1, 1, 1); // tank—pipe×3—tank flat run (collision_flat_run)
+        BlockPos sink = new BlockPos(5, 1, 1);
+        float kelvin = 345f;
+        FluidKinds.kind(new FluidStack(Fluids.WATER, 1)); // plain water owns the kind's template
+
+        helper.runAfterDelay(5, () -> {
+            handler(helper, source).fill(TestFluidVariants.warm(Fluids.WATER, 8000, kelvin), IFluidHandler.FluidAction.EXECUTE);
+            EngineTickHandler.markChanged(helper.getLevel(), helper.absolutePos(new BlockPos(3, 1, 1)));
+        });
+        helper.runAfterDelay(140, () -> {
+            FluidStack arrived = handler(helper, sink).getFluidInTank(0);
+            if (arrived.isEmpty()) {
+                helper.fail("no water reached the sink");
+                return;
+            }
+            float temperature = TestFluidVariants.temperature(arrived);
+            if (temperature != kelvin) {
+                helper.fail("water arrived at " + temperature + " K instead of " + kelvin + " K");
                 return;
             }
             helper.succeed();

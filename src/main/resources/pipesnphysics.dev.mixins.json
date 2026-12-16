@@ -1,0 +1,13 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "de.devin.pipesnphysics.mixin.dev",
+  "compatibilityLevel": "JAVA_21",
+  "plugin": "de.devin.pipesnphysics.mixin.dev.DevOnlyMixinPlugin",
+  "mixins": [
+    "FluidStackSamenessMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

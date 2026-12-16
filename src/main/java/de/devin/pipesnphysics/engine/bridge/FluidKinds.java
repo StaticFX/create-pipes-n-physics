@@ -4,6 +4,8 @@ import de.devin.pipesnphysics.engine.core.FluidKind;
 import de.devin.pipesnphysics.engine.core.Parcel;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.neoforged.neoforge.fluids.FluidStack;
+import net.neoforged.neoforge.fluids.capability.IFluidHandler;
+import net.neoforged.neoforge.fluids.capability.templates.FluidTank;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -21,7 +23,7 @@ public final class FluidKinds {
 
     private FluidKinds() {}
 
-    /** The interning key: a one-mB template, hashed and compared on fluid + components. */
+    /** The interning key. Hashed on the fluid only: mods redefine sameness, e.g. CROWNS ignores temperature (#96). */
     private record Key(FluidStack template) {
         @Override
         public boolean equals(Object other) {
@@ -30,7 +32,7 @@ public final class FluidKinds {
 
         @Override
         public int hashCode() {
-            return FluidStack.hashFluidAndComponents(template);
+            return template.getFluid().hashCode();
         }
     }
 
@@ -39,15 +41,36 @@ public final class FluidKinds {
         return KINDS.computeIfAbsent(new Key(stack.copyWithAmount(1)), key -> new FluidKind(
                 BuiltInRegistries.FLUID.getKey(key.template().getFluid()).toString(),
                 key.template().getFluid().getFluidType().isLighterThanAir(),
-                key.template()));
+                key.template(),
+                FluidKinds::mix));
     }
 
+    /** A parcel of the stack, carrying the stack's own components when they differ from its kind's. */
     public static Parcel parcel(FluidStack stack) {
-        return stack.isEmpty() ? Parcel.EMPTY : Parcel.of(kind(stack), stack.getAmount());
+        if (stack.isEmpty()) return Parcel.EMPTY;
+        FluidKind kind = kind(stack);
+        FluidStack template = (FluidStack) kind.handle();
+        Object payload = sameComponents(stack, template) ? null : stack.copyWithAmount(1);
+        return Parcel.of(kind, stack.getAmount(), payload);
     }
 
     public static FluidStack stack(Parcel parcel) {
         if (parcel.isEmpty()) return FluidStack.EMPTY;
-        return ((FluidStack) parcel.kind().handle()).copyWithAmount(parcel.amount());
+        return ((FluidStack) parcel.payload()).copyWithAmount(parcel.amount());
+    }
+
+    /** Mixes two payloads the way a tank would, so a mod that blends on fill blends in pipes too. */
+    private static Object mix(Object resident, int residentMb, Object incoming, int incomingMb) {
+        FluidStack a = (FluidStack) resident;
+        FluidStack b = (FluidStack) incoming;
+        if (sameComponents(a, b)) return resident;
+        FluidTank tank = new FluidTank(residentMb + incomingMb);
+        tank.fill(a.copyWithAmount(residentMb), IFluidHandler.FluidAction.EXECUTE);
+        tank.fill(b.copyWithAmount(incomingMb), IFluidHandler.FluidAction.EXECUTE);
+        return tank.isEmpty() ? resident : tank.getFluid().copyWithAmount(1);
+    }
+
+    private static boolean sameComponents(FluidStack a, FluidStack b) {
+        return a.getComponentsPatch().equals(b.getComponentsPatch());
     }
 }

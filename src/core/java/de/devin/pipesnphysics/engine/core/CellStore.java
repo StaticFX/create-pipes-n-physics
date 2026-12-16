@@ -40,9 +40,7 @@ public final class CellStore {
         int fit = Math.min(amount, room(fluid));
         if (fit <= 0) return 0;
         Parcel current = slot.content();
-        slot.setContent(current.isEmpty()
-                ? fluid.withAmount(fit)
-                : current.withAmount(current.amount() + fit));
+        slot.setContent(Parcel.merge(current, fluid.withAmount(fit)));
         dirty = true;
         return fit;
     }
