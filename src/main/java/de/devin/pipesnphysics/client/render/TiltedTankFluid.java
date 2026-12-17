@@ -154,7 +154,8 @@ public final class TiltedTankFluid {
      * programs run out of texture units in the pack's passes, so the CPU path draws instead.
      */
     public static boolean drawnOnTheGpu() {
-        return PipesNPhysicsConfig.FLYWHEEL_TANK_VISUAL.get() && BackendManager.isBackendOn() && !ShaderPacks.active();
+        return PipesNPhysicsConfig.FLYWHEEL_TANK_VISUAL.get() && BackendManager.isBackendOn()
+                && (PipesNPhysicsConfig.FLYWHEEL_TANK_VISUAL_UNDER_SHADERS.get() || !ShaderPacks.active());
     }
 
     /**

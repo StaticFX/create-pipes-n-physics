@@ -64,7 +64,7 @@ public final class NetworkEditHandler {
             OpenEndPipes.forgetPulley(level, event.getPos());
             // Drop any learned relay role, so a tank placed here does not inherit the demotion.
             RelayDetector.forget(event.getPos());
-            RelayLedger.forget(event.getPos());
+            RelayLedger.forget(level, event.getPos());
             wakeAround(level, event.getPos());
         }
     }

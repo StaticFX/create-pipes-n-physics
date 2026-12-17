@@ -60,6 +60,11 @@ public final class PipeProbe {
      * is not currently ticking.
      */
     public static PipeStatusPayload probe(ServerLevel level, BlockPos pos) {
+        return probe(level, pos, false);
+    }
+
+    /** As {@link #probe(ServerLevel, BlockPos)}, with the goggle expert section when {@code expert}. */
+    public static PipeStatusPayload probe(ServerLevel level, BlockPos pos, boolean expert) {
         long now = level.getGameTime();
         Graph graph = GraphCache.get(level, pos, now);
         Solution solution = graph == null ? null
@@ -73,12 +78,17 @@ public final class PipeProbe {
 
         for (Edge edge : graph.edges()) {
             int cell = edge.pipes().indexOf(pos);
-            if (cell >= 0) return probeEdgeCell(level, graph, solution, edge, cell, pos);
+            if (cell < 0) continue;
+            PipeStatusPayload payload = probeEdgeCell(level, graph, solution, edge, cell, pos);
+            return expert
+                    ? payload.withExpert(PipeExpertProbe.edgeCell(level, graph, solution, edge, cell, pos))
+                    : payload;
         }
 
         Node node = graph.nodeAt(pos);
         if (node != null && !node.isHandler()) {
-            return probeNode(level, graph, solution, node, pos);
+            PipeStatusPayload payload = probeNode(level, graph, solution, node, pos);
+            return expert ? payload.withExpert(PipeExpertProbe.node(level, graph, solution, node, pos)) : payload;
         }
         return PipeStatusPayload.notConnected(pos);
     }
@@ -142,7 +152,7 @@ public final class PipeProbe {
         return new PipeStatusPayload(pos, status, actualFlow, direction,
                 fluid.copyWithAmount(1), hasPressure, pressure, headroom.shown(),
                 headroom.remaining(), headroom.total(),
-                detail, hasSuction, suctionMargin, false, 0, 0, holdsMb);
+                detail, hasSuction, suctionMargin, false, 0, 0, holdsMb, null);
     }
 
     /** The solved display heads at an edge's two endpoints, closed-gate mirroring applied. */
@@ -540,7 +550,7 @@ public final class PipeProbe {
         return new PipeStatusPayload(pos, status, flows.strongestRate(), null,
                 fluid.copyWithAmount(1), hasPressure, pressure, headroom.shown(),
                 headroom.remaining(), headroom.total(),
-                detail, hasSuction, suctionMargin, hasPumpLoad, headAgainst, frictionFactor, holdsMb);
+                detail, hasSuction, suctionMargin, hasPumpLoad, headAgainst, frictionFactor, holdsMb, null);
     }
 
     /** What a node's branches are doing: the strongest ACTUAL rate plus the flag union over them. */

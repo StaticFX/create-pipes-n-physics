@@ -34,6 +34,9 @@ public interface Vessel {
     /** Report fluid the executor moved in (+) or out (−) of it. */
     void recordMoved(int signedMb);
 
+    /** Report fluid a refund put back after a drain; it never really left, so no relay ledger credit. */
+    void recordRefunded(int mb);
+
     /**
      * The network really DELIVERED into it (not a refund of what it just gave): an open mouth latches
      * as having spilled, a hose pulley pins itself an output.

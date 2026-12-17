@@ -25,7 +25,9 @@ import net.minecraft.core.Direction.Axis;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.util.Mth;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import org.jetbrains.annotations.Nullable;
@@ -289,62 +291,56 @@ public abstract class FluidValveBlockEntityMixin extends KineticBlockEntity impl
 
         int angle = pipesnphysics$throttle.getValue();
 
+        if (base) tooltip.add(CommonComponents.EMPTY);
         GoggleText.lang("gui.goggles.valve_stats").style(ChatFormatting.WHITE).forGoggles(tooltip);
 
-        // The opening bar is the share of flow the valve passes — the characteristic-curved factor,
-        // NOT the raw angle, so a nonlinear curve reads honestly (the degrees show on the scroll box).
-        // Only meaningful when it actually passes; a closed (0-degree) valve shows just the reason.
+        GoggleText.Rows rows = GoggleText.rows();
+        PipeStatusPayload data = angle == 0 ? null : pipesnphysics$status(world);
+        boolean flowing = data != null && data.status() == PipeStatusPayload.STATUS_FLOWING;
+        if (angle == 0) {
+            rows.line(GoggleText.lang("gui.goggles.valve_shut_throttle").style(ChatFormatting.GOLD));
+        } else if (data != null && !flowing) {
+            // Open but nothing moving: show the run's actual stop (sink full, a shut valve
+            // elsewhere, settled levels) rather than a misleading "nothing to move".
+            rows.line(GoggleText.lang(PipeStatusText.reasonKey(data)).style(PipeStatusText.color(data.status())));
+        }
+        if (data != null && !data.fluid().isEmpty()) rows.line(GoggleText.fluid(data.fluid(), data.holdsMb()));
+
+        // The share of flow the valve passes: the characteristic-curved factor, NOT the raw angle, so a
+        // nonlinear curve reads honestly (the degrees show on the scroll box). A shut valve has no share.
         if (angle > 0) {
             float share = pipesnphysics$valveThrottle();
-            int percent = Math.round(100f * share);
-            LangBuilder opening = GoggleText.lang("gui.goggles.valve_opening")
-                    .style(ChatFormatting.GRAY)
-                    .add(GoggleText.text(percent + "%").style(ChatFormatting.WHITE))
-                    .add(GoggleText.text("  ").style(ChatFormatting.DARK_GRAY));
-            GoggleText.appendBars(opening, Math.round(10f * share), 10);
-            opening.forGoggles(tooltip, 1);
+            LangBuilder opening = GoggleText.text(Math.round(100f * share) + "%").style(ChatFormatting.WHITE)
+                    .add(GoggleText.text("  "));
+            GoggleText.appendMeter(opening, Math.round(10f * share), 10, ChatFormatting.GREEN);
+            rows.row("gui.goggles.label.letting_through", opening);
         }
 
-        // The dial on the block is just an ICON, so the goggle always spells the mode out:
-        // "Direction: Both ways" / "Direction: One-way → East".
+        // The dial on the block is just an ICON, so the goggle always spells the mode out.
         if (PipesNPhysicsConfig.ENABLE_VALVE_ONE_WAY.get() && pipesnphysics$direction != null) {
-            GoggleText.lang("gui.goggles.valve_direction")
-                    .style(ChatFormatting.GRAY)
-                    .add(ValveDirectionBehaviour
-                            .boxText(getBlockState(), pipesnphysics$direction.getValue())
-                            .withStyle(ChatFormatting.WHITE))
-                    .forGoggles(tooltip, 1);
+            rows.row("gui.goggles.label.direction", GoggleText.text("")
+                    .add(ValveDirectionBehaviour.boxText(getBlockState(), pipesnphysics$direction.getValue())
+                            .withStyle(ChatFormatting.WHITE)));
         }
 
-        pipesnphysics$addStateLine(tooltip, world, angle);
+        if (flowing) {
+            rows.row("gui.goggles.label.flow", GoggleText.text(LangNumberFormat.format(data.mbPerTick()))
+                    .style(ChatFormatting.WHITE)
+                    .add(GoggleText.lang("gui.goggles.mb_per_tick").style(ChatFormatting.DARK_GRAY)));
+        }
+        rows.emit(tooltip);
         return true;
     }
 
-    /** Why fluid is or isn't moving: cranked shut, the live rate, or the run's real stop. */
+    @Override
+    public ItemStack getIcon(boolean isPlayerSneaking) {
+        return new ItemStack(getBlockState().getBlock());
+    }
+
     @Unique
-    private void pipesnphysics$addStateLine(List<Component> tooltip, Level world, int angle) {
-        if (angle == 0) {
-            GoggleText.lang("gui.goggles.valve_shut_throttle").style(ChatFormatting.GOLD).forGoggles(tooltip, 1);
-            return;
-        }
+    private PipeStatusPayload pipesnphysics$status(Level world) {
         long now = world.getGameTime();
         PipeStatusClient.requestIfStale(worldPosition, now);
-        PipeStatusPayload data = PipeStatusClient.current(worldPosition, now);
-        if (data == null) return;
-        if (data.status() == PipeStatusPayload.STATUS_FLOWING) {
-            LangBuilder line = GoggleText.lang("gui.goggles.flow")
-                    .style(ChatFormatting.GRAY)
-                    .add(GoggleText.text(LangNumberFormat.format(data.mbPerTick())).style(ChatFormatting.WHITE))
-                    .add(GoggleText.lang("gui.goggles.mb_per_tick").style(ChatFormatting.DARK_GRAY));
-            if (!data.fluid().isEmpty()) {
-                line.add(GoggleText.text("(" + data.fluid().getHoverName().getString() + ")")
-                        .style(ChatFormatting.AQUA));
-            }
-            line.forGoggles(tooltip, 1);
-            return;
-        }
-        // Open and unthrottled but nothing moving — show the run's actual stop (sink full,
-        // a shut valve elsewhere, settled levels) rather than a misleading "nothing to move".
-        GoggleText.lang(PipeStatusText.reasonKey(data)).style(PipeStatusText.color(data.status())).forGoggles(tooltip, 1);
+        return PipeStatusClient.current(worldPosition, now);
     }
 }

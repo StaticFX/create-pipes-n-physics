@@ -1,6 +1,7 @@
 package de.devin.pipesnphysics.engine.boundary;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.Level;
 
 import java.util.HashMap;
@@ -26,39 +27,47 @@ public final class RelayLedger {
 
     private record Balance(int mb, long touchedAt) {}
 
-    private static final Map<BlockPos, Balance> delivered = new HashMap<>();
+    private record Spot(ResourceKey<Level> dimension, BlockPos pos) {
+        static Spot of(Level level, BlockPos pos) {
+            return new Spot(level.dimension(), pos.immutable());
+        }
+    }
+
+    private static final Map<Spot, Balance> delivered = new HashMap<>();
 
     private RelayLedger() {}
 
     /** The engine's share of the {@code heldMb} a relay holds now; trims the balance to it. */
     public static int ownShare(Level level, BlockPos pos, int heldMb) {
         if (level.isClientSide()) return 0;
-        Balance balance = delivered.get(pos);
+        Spot spot = Spot.of(level, pos);
+        Balance balance = delivered.get(spot);
         if (balance == null) return 0;
         int own = Math.min(balance.mb(), Math.max(0, heldMb));
         if (own <= 0) {
-            delivered.remove(pos);
+            delivered.remove(spot);
             return 0;
         }
-        delivered.put(pos, new Balance(own, level.getGameTime()));
+        delivered.put(spot, new Balance(own, level.getGameTime()));
         return own;
     }
 
     /** Record fluid the engine moved into (+) or out of (-) a relay. */
     public static void record(Level level, BlockPos pos, int signedMb) {
         if (level.isClientSide() || signedMb == 0) return;
-        Balance balance = delivered.get(pos);
+        Spot spot = Spot.of(level, pos);
+        Balance balance = delivered.get(spot);
         int own = Math.max(0, (balance == null ? 0 : balance.mb()) + signedMb);
         if (own <= 0) {
-            delivered.remove(pos);
+            delivered.remove(spot);
             return;
         }
-        delivered.put(pos.immutable(), new Balance(own, level.getGameTime()));
+        delivered.put(spot, new Balance(own, level.getGameTime()));
     }
 
     /** Drop a position's balance — its block was broken. */
-    public static void forget(BlockPos pos) {
-        delivered.remove(pos);
+    public static void forget(Level level, BlockPos pos) {
+        delivered.remove(Spot.of(level, pos));
     }
 
     /** Drop balances nothing has resolved or exchanged with for a while (a relay that left its network). */

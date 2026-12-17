@@ -24,7 +24,6 @@ void flw_materialVertex() {
     flw_vertexPos = vec4(pos, 1.0);
     flw_vertexNormal = normalize(pnp_planeNormal * step - pnp_tangent * dU - pnp_bitangent * dV);
     pnp_worldPos = pos;
-    pnp_cutAtWater = 0.0;
-    pnp_planeUv = planeUv;
-    pnp_texUv = pnp_tankLocalUv(pos - pnp_boxCenter, pnp_planeNormal);
+    pnp_planeV.w = 0.0;
+    pnp_uvV = vec4(planeUv, pnp_tankLocalUv(pos - pnp_boxCenter, pnp_planeNormal));
 }

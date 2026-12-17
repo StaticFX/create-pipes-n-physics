@@ -26,6 +26,8 @@ public final class Reservoir {
      * the tick's frozen start — the stale reading was a period-2 limit cycle on small vessels.
      */
     private int netMb;
+    /** mB drawn out this tick, net of refunds: an open end's yield caps the TICK, not each call. */
+    private int drawnMb;
     private double drawLipCapMb = Double.MAX_VALUE;
     private double drawLipY = Double.NEGATIVE_INFINITY;
 
@@ -41,25 +43,26 @@ public final class Reservoir {
      * yield (Create's drain would return the REQUESTED amount even when the body holds less —
      * fluid from nothing) and only its own fluid (a foreign-fluid probe corrupts the mouth buffer).
      */
-    int drain(Parcel fluid, int amount) {
-        if (column.isBottomlessSink() || vetoed(fluid)) return 0;
+    Parcel drain(Parcel fluid, int amount) {
+        if (column.isBottomlessSink() || vetoed(fluid)) return Parcel.EMPTY;
         if (column.isOpenEnd()) {
-            if (!Parcel.same(column.contents(), fluid)) return 0;
-            amount = Math.min(amount, column.contentMb());
+            if (!Parcel.same(column.contents(), fluid)) return Parcel.EMPTY;
+            amount = Math.min(amount, column.contentMb() - drawnMb);
         }
         int budget = (int) Math.min(amount, Math.min(giveRemaining, drawLipCapMb));
-        if (budget <= 0) return 0;
-        if (!column.present()) return 0;
+        if (budget <= 0) return Parcel.EMPTY;
+        if (!column.present()) return Parcel.EMPTY;
         Parcel probed = column.drain(fluid.withAmount(budget), true);
         int drainable = Math.min(budget, probed.amount());
-        if (drainable <= 0) return 0;
+        if (drainable <= 0) return Parcel.EMPTY;
         Parcel moved = column.drain(fluid.withAmount(drainable), false);
-        if (moved.isEmpty()) return 0;
+        if (moved.isEmpty()) return Parcel.EMPTY;
         giveRemaining -= moved.amount();
         netMb -= moved.amount();
+        drawnMb += moved.amount();
         drawLipCapMb -= moved.amount(); // the lip cap is per TICK, however many draws share it
         column.recordMoved(-moved.amount());
-        return moved.amount();
+        return moved;
     }
 
     /**
@@ -127,7 +130,8 @@ public final class Reservoir {
         if (filled > 0) {
             giveRemaining += filled;
             netMb += filled;
-            column.recordMoved(filled);
+            drawnMb -= filled;
+            column.recordRefunded(filled);
         }
         return filled;
     }

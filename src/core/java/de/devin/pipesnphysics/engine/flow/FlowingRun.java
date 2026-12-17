@@ -173,13 +173,13 @@ final class FlowingRun {
         int want = Math.min(exitBudget, slot.room(fluid));
         if (want <= 0) return;
         Reservoir source = network.reservoirAt(upstreamNode());
-        int got = source != null
+        Parcel got = source != null
                 ? source.drain(fluid, want)
                 : pass.pullArrivingAt(this, fluid, want, pass.freshVisitSet());
-        if (got <= 0) return;
-        slot.insert(fluid, got);
-        exitBudget -= got;
-        pass.ledger().moved(edge, got);
+        if (got.isEmpty()) return;
+        slot.insert(got, got.amount());
+        exitBudget -= got.amount();
+        pass.ledger().moved(edge, got.amount());
     }
 
     /** Every internal boundary moves at most the solved rate, downstream-first (one step per tick). */
@@ -200,12 +200,12 @@ final class FlowingRun {
         int want = Math.min(solvedRateMb, head.room(fluid));
         if (want <= 0) return;
         Reservoir source = network.reservoirAt(upstreamNode());
-        int got = source != null
+        Parcel got = source != null
                 ? source.drain(fluid, want)
                 : pass.pullArrivingAt(this, fluid, want, pass.freshVisitSet());
-        if (got > 0) {
-            head.insert(fluid, got);
-            pass.ledger().moved(edge, got);
+        if (!got.isEmpty()) {
+            head.insert(got, got.amount());
+            pass.ledger().moved(edge, got.amount());
         }
     }
 
@@ -242,12 +242,12 @@ final class FlowingRun {
         int want = sink.probeFill(fluid, budget);
         if (want <= 0) return;
         Reservoir source = network.reservoirAt(upstreamNode());
-        int got = source != null
+        Parcel got = source != null
                 ? source.drain(fluid, want)
                 : pass.pullArrivingAt(this, fluid, want, pass.freshVisitSet());
-        if (got <= 0) return;
-        int filled = sink.fill(fluid, got);
-        if (filled < got) reinsertLeftover(got - filled);
+        if (got.isEmpty()) return;
+        int filled = sink.fill(got, got.amount());
+        if (filled < got.amount()) reinsertLeftover(got.withAmount(got.amount() - filled));
         exitBudget -= filled;
         pass.ledger().moved(edge, filled);
     }
@@ -257,31 +257,31 @@ final class FlowingRun {
      * from a tail cell at this run's flow depth (the column must have arrived, plug flow), or
      * straight through a wire — bounded by the remaining exit budget.
      */
-    int pullFromTail(Parcel wanted, int amount, Set<Integer> visited) {
+    Parcel pullFromTail(Parcel wanted, int amount, Set<Integer> visited) {
         int budget = Math.min(amount, exitBudget);
-        if (budget <= 0) return 0;
-        int got;
+        if (budget <= 0) return Parcel.EMPTY;
+        Parcel got;
         if (cells.isEmpty()) {
             got = pass.pullArrivingAt(this, wanted, budget, visited);
         } else {
             CellStore tail = network.cellAt(cells.getLast());
-            if (tail == null) return 0;
+            if (tail == null) return Parcel.EMPTY;
             if (tail.amount() > 0 && !Parcel.same(tail.fluid(), wanted)) {
-                return 0;
+                return Parcel.EMPTY;
             }
             int tailDepth = depthAt(cells.size() - 1);
             boolean arrived = tail.amount() < tailDepth && columnFullyArrived();
-            if (tail.amount() < tailDepth && !arrived) return 0;
-            got = tail.amount() > 0 ? tail.extract(budget).amount() : 0;
+            if (tail.amount() < tailDepth && !arrived) return Parcel.EMPTY;
+            got = tail.amount() > 0 ? tail.extract(budget) : Parcel.EMPTY;
             // The wire-remnant pull-through: the consumer reaches past the arrived column into
             // the source's last dregs, which a consumers-first tick could never catch in the tail.
-            if (arrived && got < budget) {
+            if (arrived && got.amount() < budget) {
                 Reservoir source = network.reservoirAt(upstreamNode());
-                if (source != null) got += source.drain(wanted, budget - got);
+                if (source != null) got = Parcel.merge(got, source.drain(wanted, budget - got.amount()));
             }
         }
-        exitBudget -= got;
-        pass.ledger().moved(edge, got);
+        exitBudget -= got.amount();
+        pass.ledger().moved(edge, got.amount());
         return got;
     }
 
@@ -368,10 +368,10 @@ final class FlowingRun {
      * SIMULATE probe makes any leftover a foreign sink's contract violation, and the pull just made
      * the room, so the warn is a genuinely unreachable last resort.
      */
-    private void reinsertLeftover(int leftover) {
-        leftover -= pass.refundArrivingAt(upstreamNode(), fluid, leftover, pass.freshVisitSet());
+    private void reinsertLeftover(Parcel spare) {
+        int leftover = spare.amount() - pass.refundArrivingAt(upstreamNode(), spare, spare.amount(), pass.freshVisitSet());
         if (leftover > 0) {
-            CoreLog.warn("Voided " + leftover + " mB of " + fluid.kind() + " at "
+            CoreLog.warn("Voided " + leftover + " mB of " + spare.kind() + " at "
                     + network.graph.node(upstreamNode()).pos().toShortString()
                     + " (sink accepted less than simulated)");
         }

@@ -1,5 +1,6 @@
 package de.devin.pipesnphysics.engine.net;
 
+import de.devin.pipesnphysics.PipesNPhysicsConfig;
 import net.minecraft.core.BlockPos;
 import net.neoforged.neoforge.network.PacketDistributor;
 
@@ -45,6 +46,6 @@ public final class PipeStatusClient {
         if (pos.equals(lastRequestedPos) && gameTime - lastRequestedAt < REQUEST_INTERVAL_TICKS) return;
         lastRequestedPos = pos.immutable();
         lastRequestedAt = gameTime;
-        PacketDistributor.sendToServer(new PipeStatusRequest(pos));
+        PacketDistributor.sendToServer(new PipeStatusRequest(pos, PipesNPhysicsConfig.GOGGLE_EXPERT_MODE.get()));
     }
 }

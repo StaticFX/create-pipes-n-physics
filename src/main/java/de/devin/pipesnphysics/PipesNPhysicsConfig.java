@@ -62,6 +62,7 @@ public class PipesNPhysicsConfig {
 
     // Client
     public static final ModConfigSpec.BooleanValue SHOW_PIPE_GOGGLE_INFO;
+    public static final ModConfigSpec.BooleanValue GOGGLE_EXPERT_MODE;
     public static final ModConfigSpec.BooleanValue SHOW_PUMP_REACH_OVERLAY;
     public static final ModConfigSpec.BooleanValue SHOW_VALVE_DIRECTION_ARROWS;
     public static final ModConfigSpec.BooleanValue PRESERVE_PUMP_RANGE;
@@ -76,6 +77,7 @@ public class PipesNPhysicsConfig {
     public static final ModConfigSpec.BooleanValue FLUID_DEBUG_RENDER;
     public static final ModConfigSpec.BooleanValue FLUID_HIDE_TEXTURE;
     public static final ModConfigSpec.BooleanValue FLYWHEEL_TANK_VISUAL;
+    public static final ModConfigSpec.BooleanValue FLYWHEEL_TANK_VISUAL_UNDER_SHADERS;
     public static final ModConfigSpec.BooleanValue FLUID_OPAQUE;
     public static final ModConfigSpec.DoubleValue FLUID_RESTING_WAVES;
 
@@ -89,11 +91,11 @@ public class PipesNPhysicsConfig {
                 .define("enableEngine", true);
 
         // -------------------------------------------------------------- Behaviors
-        server.comment("Optional engine behaviors — how open ends, pumps, relays, and the graph",
-                        "cache act. Toggles (and their tuning), separate from the raw flow numbers.")
+        server.comment("How open ends, pumps, relays and the graph cache behave: toggles and their",
+                        "tuning. The flow numbers are under flowScaling.")
                 .push("behaviors");
         PUMP_DRAIN_ANY_LEVEL = server
-                .comment("Let a pump drain a tank from a connection ABOVE the fluid's surface — i.e. pull a",
+                .comment("Let a pump drain a tank from a connection ABOVE the fluid's surface: pull a",
                         "tank down past a side or top pipe instead of stopping once the level drops below it",
                         "(as if the pump had a dip tube reaching the bottom). Only applies where a pump is",
                         "actively drawing from the tank; plain gravity flow still can't leave an opening above",
@@ -103,8 +105,8 @@ public class PipesNPhysicsConfig {
                 .comment("Let an open pipe end draw fluid IN from the world when the network is",
                         "under suction (its head sits below the pipe mouth): a self-regenerating source",
                         "(a lake), a cauldron, or a finite/hand-placed source block. Unpumped, this",
-                        "needs a VERTICAL mouth — a sideways one is a spill outlet only, or it would",
-                        "just reclaim its own spill — but a mouth a RUNNING PUMP pulls on drinks",
+                        "needs a VERTICAL mouth (a sideways one is a spill outlet only, or it would",
+                        "just reclaim its own spill), but a mouth a RUNNING PUMP pulls on drinks",
                         "through any face (a pump cannot spill out of its own suction flank). To keep",
                         "a mouth from sucking back what it spilled, a network that spilled from ANY",
                         "open end recently will not pull a finite source (lakes/cauldrons are",
@@ -123,19 +125,19 @@ public class PipesNPhysicsConfig {
                         "used as an overflow/drain into a body of fluid.")
                 .define("forceOpenEndOutput", false);
         AUTO_DETECT_RELAY_HANDLERS = server
-                .comment("Automatically detect fluid-handler blocks that are NOT passive tanks — relays",
-                        "like a docking connector or a flexible hose — and stop equalizing them as",
+                .comment("Automatically detect fluid-handler blocks that are NOT passive tanks (relays",
+                        "like a docking connector or a flexible hose) and stop equalizing them as",
                         "reservoirs. A real tank only changes fill by our transfers; a relay spontaneously",
                         "GAINS fluid from its own pairing/cascade (a consumer only ever loses it). A block",
-                        "type seen gaining fluid on its own several times is treated as a drain-priority",
-                        "relay endpoint (a one-way source while it holds fluid, a one-way sink while empty),",
-                        "so it is drained/filled on demand instead of being wrongly held 'balanced'. Override",
+                        "seen gaining fluid on its own several times becomes a relay: it gives what it holds",
+                        "beyond what the engine delivered there, and takes fluid on demand, instead of being",
+                        "held 'balanced' like a tank. Learned per block position. Override",
                         "with the block tags is_reservoir (force normal tank), relay_endpoint (force relay),",
                         "sink_only (receive-only), or ignore_fluid_handler (skip); Create tanks and basins",
                         "are never demoted.")
                 .define("autoDetectRelayHandlers", true);
         ENABLE_FOREIGN_PUMPS = server
-                .comment("Drive pumps from OTHER mods with the hydraulic engine — an electric pump, a",
+                .comment("Drive pumps from OTHER mods with the hydraulic engine: an electric pump, a",
                         "centrifugal one, anything that pumps through Create's pipes. Such a pump states",
                         "how hard it pushes as pipe PRESSURE (the currency Create's own transport runs on,",
                         "and the same scale as a Mechanical Pump's RPM), so the engine reads that and gives",
@@ -146,7 +148,7 @@ public class PipesNPhysicsConfig {
                 .define("enableForeignPumps", true);
         FOREIGN_PUMP_STRENGTH_SCALE = server
                 .comment("Scales how strong another mod's pump is, on top of the pressure it publishes.",
-                        "1.0 keeps whatever that mod intended relative to a Mechanical Pump — a pump that",
+                        "1.0 keeps whatever that mod intended relative to a Mechanical Pump: a pump that",
                         "pushes twice Create's pressure lifts twice as high here. Lower it to rein in an",
                         "addon pump that dwarfs the rest of your plumbing.")
                 .defineInRange("foreignPumpStrengthScale", 1.0, 0.0, 100.0);
@@ -169,15 +171,15 @@ public class PipesNPhysicsConfig {
         server.pop();
 
         // ----------------------------------------------------------- Flow scaling
-        server.comment("The numeric tuning of the hydraulics — how fast, how much, and how high",
-                        "fluid moves. These set the feel of every network.")
+        server.comment("Hydraulic numbers: pipe conductance, pump strength, pipe volume, lift limits",
+                        "and viscosity.")
                 .push("flowScaling");
         PIPE_CONDUCTANCE = server
                 .comment("Flow in mB/tick that one pipe segment passes per block of head difference.",
                         "Higher values equalize tanks faster and raise throughput everywhere.")
                 .defineInRange("pipeConductance", 240.0, 0.1, 10000.0);
         PIPE_FITTING_LENGTH = server
-                .comment("How many blocks of straight pipe a run's FITTINGS are worth — the tee it",
+                .comment("How many blocks of straight pipe a run's FITTINGS are worth: the tee it",
                         "branches off, its elbows, and the entry and exit at its ends. Real plumbing",
                         "loses far more head to fittings than to a few blocks of pipe, so this is what",
                         "keeps a short branch from beating a longer one by its length ratio: at a",
@@ -216,14 +218,13 @@ public class PipesNPhysicsConfig {
                         "other, and a tank of the wrong fluid beside a full pipe does nothing.",
                         "This does NOT mix them: a pipe block still holds one fluid at a time, and a",
                         "run still carries one fluid at a time, so the second waits its turn behind the",
-                        "first like batches in a real multi-product pipeline. What changes is that",
-                        "sharing plumbing stops being destructive.")
+                        "first like batches in a real multi-product pipeline.")
                 .define("allowMixedPipeFluids", false);
         PIPE_VOLUME_PER_CELL = server
                 .comment("How much fluid one pipe block holds, in mB. Fluid really resides in the pipes:",
                         "a starting flow drains the source while the pipe fills, the sink only receives",
                         "what exits the pipe, and idle runs settle their contents back into the tanks",
-                        "they can reach (only real traps - a U-dip below the waterline - keep fluid, and",
+                        "they can reach (only real traps, such as a U-dip below the waterline, keep fluid, and",
                         "breaking a pipe spills what it holds). Higher values mean more working volume",
                         "and slower visible fronts at a given flow; 0 disables in-pipe volume entirely",
                         "(instant endpoint-to-endpoint transfers, as before this feature).")
@@ -247,12 +248,12 @@ public class PipesNPhysicsConfig {
         // --------------------------------------------------------------- Turbine
         server.comment("The Mechanical Pump run BACKWARDS: dial a pump to TURBINE and fluid",
                         "falling through it turns it into a Create generator instead of a",
-                        "consumer. A turbine is the exact dual of a pump — it SUBTRACTS its rated",
-                        "head instead of adding it — so it needs a real drop before it passes",
+                        "consumer. A turbine is the exact dual of a pump: it SUBTRACTS its rated",
+                        "head instead of adding it, so it needs a real drop before it passes",
                         "anything, and it swallows at most its rated flow.",
-                        "Its RPM is a fixed tier ON PURPOSE and must never be derived from the",
-                        "flow: Create breaks a generator whose speed flickers or flips sign, and",
-                        "the fixed tier is also what caps the power a pump-fed loop can win back.")
+                        "Its RPM is a fixed tier that does not follow the flow: Create breaks a",
+                        "generator whose speed flickers or flips sign, and the fixed tier also caps",
+                        "the power a pump-fed loop can win back.")
                 .push("turbine");
         ENABLE_HYDRO_TURBINE = server
                 .comment("Whether a Mechanical Pump can run backwards as a turbine at all.",
@@ -288,7 +289,7 @@ public class PipesNPhysicsConfig {
                         "the valve is open (90 = fully open). When false, valves stay plain on/off.")
                 .define("enableValveThrottle", true);
         VALVE_CHARACTERISTIC = server
-                .comment("The valve's opening curve — how its 0-90 degree angle maps to the share of flow",
+                .comment("The valve's opening curve: how its 0-90 degree angle maps to the share of flow",
                         "it passes. LINEAR: angle = flow (45 deg passes half; predictable, matches the",
                         "goggle %). QUICK_OPENING: reaches most flow early. EQUAL_PERCENTAGE: slow to open,",
                         "rushes near full. BALL_VALVE: the lens-shaped bore overlap of a real ball valve",
@@ -304,8 +305,8 @@ public class PipesNPhysicsConfig {
         server.pop(); // engine
 
         // ================================================================= Sable
-        server.comment("Integration with the Sable physics mod — everything below only does anything",
-                        "when a contraption is an assembled Sable sub-level (inert otherwise).")
+        server.comment("Integration with the Sable physics mod. Everything below acts only on",
+                        "contraptions assembled as Sable sub-levels.")
                 .push("sable");
         ENABLE_OPEN_END_WORLD_PLACEMENT = server
                 .comment("When an open-ended pipe on a Sable sub-level spills fluid,",
@@ -314,15 +315,15 @@ public class PipesNPhysicsConfig {
         ENABLE_SUBLEVEL_CONNECTION_REFRESH = server
                 .comment("Recompute pipe connection state on Sable sub-levels. Sable assembles a",
                         "contraption with raw setBlockState (no neighbour update), so a pipe's",
-                        "connection shape can stay stale and drop real edges — the network then",
+                        "connection shape can stay stale and drop real edges; the network then",
                         "solves 'no flow' until a manual pipe edit fixes it. This refreshes each",
                         "sub-level pipe once so pumps/networks work without the manual poke.")
                 .define("enableSubLevelConnectionRefresh", true);
         ENABLE_CROSS_LEVEL_PIPING = server
                 .comment("Cross-level piping: let an open pipe end draw fluid IN from a block on ANY OTHER",
-                        "Sable level whose physical bounds overlap the pipe mouth — a contraption drinking",
-                        "a fluid block on another contraption where the two touch, OR a main-level (dimension)",
-                        "pipe drinking from a contraption passing over it, OR a contraption drinking the",
+                        "Sable level whose physical bounds overlap the pipe mouth: a contraption drinking",
+                        "a fluid block on another contraption where the two touch, a main-level (dimension)",
+                        "pipe drinking from a contraption passing over it, or a contraption drinking the",
                         "dimension it overlaps. Uses the same one-way vacuum intake and anti-reclaim guards",
                         "as ordinary open-end intake, plus a spatial (broadphase) query per mouth.")
                 .define("enableCrossLevelPiping", true);
@@ -338,7 +339,7 @@ public class PipesNPhysicsConfig {
                 .comment("Mass in kg added per bucket of fluid stored in a tank.")
                 .defineInRange("fluidMassPerBucket", 0.1, 0.001, 100.0);
         EXPERIMENTAL_TANK_COG = server
-                .comment("EXPERIMENTAL: put the fluid's weight where the fluid is — low in a part-full tank,",
+                .comment("EXPERIMENTAL: put the fluid's weight where the fluid is: low in a part-full tank,",
                         "and against the low side as the contraption tilts, so a half-full tank makes a",
                         "ship list further. Off still adds the weight, at the middle of the tank.")
                 .define("experimentalTankCenterOfGravity", true);
@@ -375,12 +376,12 @@ public class PipesNPhysicsConfig {
                 .comment("Max input fluid (mB) a spinning tank un-mixes per tick.")
                 .defineInRange("centrifugeUnmixRate", 100, 1, 100000);
         CENTRIFUGE_UNMIX_MIN_SPEED = server
-                .comment("Minimum orbital speed (m/s) a tank must be moving at before it un-mixes — mount it",
+                .comment("Minimum orbital speed (m/s) a tank must be moving at before it un-mixes. Mount it",
                         "off the spin axis and spin fast enough to clear this.")
                 .defineInRange("centrifugeUnmixMinSpeed", 4.0, 0.0, 1000.0);
         CENTRIFUGE_MIN_ANGULAR_SPEED = server
                 .comment("Minimum spin rate (radians/second) the contraption must turn at before the centrifuge",
-                        "does anything — both the outward push and un-mixing. Unlike orbital speed this is",
+                        "does anything, both the outward push and un-mixing. Unlike orbital speed this is",
                         "independent of how far the tanks sit from the axis, so it reads pure spin. 0 disables",
                         "the gate (any rotation works). 1 rad/s is about 9.5 RPM, so 3.0 is roughly 29 RPM.")
                 .defineInRange("centrifugeMinAngularSpeed", 0.0, 0.0, 1000.0);
@@ -406,12 +407,11 @@ public class PipesNPhysicsConfig {
         server.pop();
 
         // ----------------------------------------------------------------- Debug
-        server.comment("Throwaway sub-level diagnostics.").push("debug");
+        server.comment("Sub-level diagnostics.").push("debug");
         DEBUG_SUBLEVEL_SPIN = server
-                .comment("DEBUG SPIKE: read a Sable sub-level's rigid-body angular velocity server-side",
-                        "and action-bar the spin rate (rad/s + RPM), axis, and linear speed to players in",
-                        "the level. Needs a fluid tank on the contraption (it rides the tank physics tick).",
-                        "Off by default; a throwaway probe for the centrifuge-recipe investigation.")
+                .comment("Debug: show a Sable sub-level's spin rate (rad/s and RPM), spin axis and linear",
+                        "speed in the action bar of players in that level. Needs a fluid tank on the",
+                        "contraption (it rides the tank physics tick).")
                 .define("debugSubLevelSpin", false);
         server.pop();
         server.pop(); // sable
@@ -427,6 +427,11 @@ public class PipesNPhysicsConfig {
                 .comment("Show engine stats (status, fluid, flow, pressure) when looking",
                         "at a pipe with Engineer's Goggles.")
                 .define("showPipeGoggleInfo", true);
+        GOGGLE_EXPERT_MODE = client
+                .comment("Show everything the engine knows about a pipe without sneaking: the",
+                        "sneak readout plus the raw solve (solved and moved rate, heads, run",
+                        "position, solver reason, settle path, recent flow, network size).")
+                .define("goggleExpertMode", false);
         SHOW_PUMP_REACH_OVERLAY = client
                 .comment("Colour the pipes a pump can reach GREEN while looking at it with",
                         "Engineer's Goggles: the run from its supply's surface up to the",
@@ -449,7 +454,7 @@ public class PipesNPhysicsConfig {
         client.comment("In-hand editing of a pipe network.").push("controls");
         ENABLE_PIPE_SWAP = client
                 .comment("Shift + right-click a pipe element (pump, valve, smart fluid pipe, pipe) held in",
-                        "hand onto another pipe element to replace it in place — the old block's drops are",
+                        "hand onto another pipe element to replace it in place. The old block's drops are",
                         "refunded and one held block is consumed. Handy for editing a run without breaking it",
                         "first. (Read on the client, so it only takes effect in singleplayer / on your own",
                         "integrated server; a dedicated server always allows the swap.)")
@@ -461,7 +466,7 @@ public class PipesNPhysicsConfig {
         PIPE_LEVEL_RENDER = client
                 .comment("Draw the fluid inside (glass) pipes. What is drawn is the pipe's REAL stored",
                         "content, synced from the server, so the fill always matches the actual fluid",
-                        "state. Turning this off only hides the fluid on your client - the pipes still",
+                        "state. Turning this off only hides the fluid on your client; the pipes still",
                         "hold and move it.")
                 .define("pipeLevelRender", true);
         PIPE_LEVEL_FLOW_SPEED = client
@@ -504,7 +509,7 @@ public class PipesNPhysicsConfig {
                         "a tank in motion ripples the same whatever this says.")
                 .defineInRange("fluidRestingWaves", 0.10, 0.0, 1.0);
         FLUID_OPAQUE = client
-                .comment("Draw tank fluid solid rather than see-through. Taste, not correctness: opaque",
+                .comment("Draw tank fluid solid rather than see-through. A matter of taste: opaque",
                         "reads like Create's own tank fluid, translucent shows the far wall through the",
                         "near one but lets a wavy surface blend against itself at grazing angles.")
                 .define("fluidOpaque", false);
@@ -512,6 +517,10 @@ public class PipesNPhysicsConfig {
                 .comment("Draw tilted tank fluid on Sable contraptions on the GPU (Flywheel). Off, or while a",
                         "shader pack is active, the CPU renderer draws it instead.")
                 .define("flywheelTankVisual", true);
+        FLYWHEEL_TANK_VISUAL_UNDER_SHADERS = client
+                .comment("Keep the GPU tank fluid on while a shader pack is active. Experimental: some packs",
+                        "fail to compile it, and Colorwheel then warns about broken shaders.")
+                .define("flywheelTankVisualUnderShaders", false);
         client.pop();
         client.pop(); // sable
         CLIENT_SPEC = client.build();

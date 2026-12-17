@@ -40,6 +40,17 @@ public class SablePhysicsCompat {
 
     private static final Map<String, Applied> applied = new HashMap<>();
 
+    /** A gas tank's pocket centre and the state it was found for, reused like a liquid's placement. */
+    private record Pocket(double fill, Vector3d down, int sizeX, int sizeY, int sizeZ, boolean settles, double[] centre) {
+        boolean stillFits(double fill, Vector3d down, int sizeX, int sizeY, int sizeZ, boolean settles) {
+            return Math.abs(this.fill - fill) < 0.001 && this.settles == settles
+                    && this.sizeX == sizeX && this.sizeY == sizeY && this.sizeZ == sizeZ
+                    && (!settles || this.down.dot(down) > RESETTLE_COS);
+        }
+    }
+
+    private static final Map<String, Pocket> pockets = new HashMap<>();
+
     /**
      * Put a tank's fluid on its contraption: a liquid as real mass at the fluid's own centre, a
      * lighter-than-air gas as lift at the gas pocket's. The tank is the box of {@code size} blocks
@@ -57,10 +68,9 @@ public class SablePhysicsCompat {
         // held a liquid so a liquid→gas swap doesn't leak it (cheap once the key is gone —
         // withdraw early-returns).
         if (massKg < 0) {
-            withdraw(subLevel, origin);
-            // A gas settles the other way: its pocket hangs under whatever is the ceiling right now.
-            double[] pocket = settledCentre(sizeX, sizeY, sizeZ, fillFraction, down.negate(new Vector3d()));
-            applyBuoyantLift(subLevel, origin, pocket, massKg, timeStep);
+            withdrawMass(subLevel, origin);
+            applyBuoyantLift(subLevel, origin, gasPocket(subLevel, origin, sizeX, sizeY, sizeZ, fillFraction, down),
+                    massKg, timeStep);
             return;
         }
 
@@ -69,6 +79,19 @@ public class SablePhysicsCompat {
         // wrong. EXPERIMENTAL_TANK_COG then only chooses WHERE the mass sits (with the settled fluid
         // vs the middle of the tank).
         applyViaMassTracker(subLevel, origin, sizeX, sizeY, sizeZ, fillFraction, massKg, down);
+    }
+
+    /** Where a gas pocket's centre sits; it hangs under whatever is the ceiling right now. */
+    private static double[] gasPocket(ServerSubLevel subLevel, BlockPos origin, int sizeX, int sizeY, int sizeZ,
+                                      double fill, Vector3d down) {
+        Vector3d up = down.negate(new Vector3d());
+        boolean settles = PipesNPhysicsConfig.EXPERIMENTAL_TANK_COG.get();
+        String key = key(subLevel, origin);
+        Pocket cached = pockets.get(key);
+        if (cached != null && cached.stillFits(fill, up, sizeX, sizeY, sizeZ, settles)) return cached.centre();
+        double[] centre = settledCentre(sizeX, sizeY, sizeZ, fill, up);
+        pockets.put(key, new Pocket(fill, up, sizeX, sizeY, sizeZ, settles, centre));
+        return centre;
     }
 
     /** World-down in the contraption's own frame — the way its fluid settles as the hull tilts. */
@@ -146,6 +169,7 @@ public class SablePhysicsCompat {
         if (tracker == null) return;
 
         String key = key(subLevel, origin);
+        pockets.remove(key);
         boolean settles = PipesNPhysicsConfig.EXPERIMENTAL_TANK_COG.get();
         Applied previous = applied.get(key);
         if (previous != null && previous.stillFits(massKg, down, origin, sizeX, sizeY, sizeZ, settles)) return;
@@ -176,6 +200,11 @@ public class SablePhysicsCompat {
 
     /** Remove any mass previously applied for a tank that has drained to empty. */
     public static void withdraw(ServerSubLevel subLevel, BlockPos origin) {
+        pockets.remove(key(subLevel, origin));
+        withdrawMass(subLevel, origin);
+    }
+
+    private static void withdrawMass(ServerSubLevel subLevel, BlockPos origin) {
         Applied previous = applied.remove(key(subLevel, origin));
         if (previous == null) return;
         MassTracker tracker = subLevel.getSelfMassTracker();
@@ -201,5 +230,6 @@ public class SablePhysicsCompat {
     /** Drop the applied-mass bookkeeping — the tracker is rebuilt from blocks on world load. */
     public static void clear() {
         applied.clear();
+        pockets.clear();
     }
 }

@@ -81,6 +81,12 @@ public final class ColumnVessel implements Vessel {
     }
 
     @Override
+    public void recordRefunded(int mb) {
+        if (level.isClientSide()) return;
+        RelayDetector.recordApplied(column.accessPos(), mb);
+    }
+
+    @Override
     public void delivered() {
         if (column.isOpenEnd()) {
             OpenEndPipes.markSpilled(level, column.accessPos());

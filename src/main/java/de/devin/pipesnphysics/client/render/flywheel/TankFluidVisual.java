@@ -44,9 +44,11 @@ public class TankFluidVisual extends AbstractBlockEntityVisual<FluidTankBlockEnt
      * Holding both beats rebuilding one on the toggle: a material is fixed once made, so switching means a
      * new instance, and a new instance comes up unlit until Flywheel next has a light update to give it,
      * which on a still contraption may be never. A hidden one has a zero box, so its geometry collapses to
-     * a point and rasterises nothing.
+     * a point and rasterises nothing. Null while the GPU path is off: a hidden instance still keeps its
+     * program compiling, which fails under some shader packs.
      */
     private final TankFluidInstance[] surfaces = new TankFluidInstance[2];
+    private final VisualizationContext ctx;
     /** This tank's own slosh. Per-visual, because beginFrame may run on several threads at once. */
     private final TankSlosh slosh = new TankSlosh();
 
@@ -61,11 +63,7 @@ public class TankFluidVisual extends AbstractBlockEntityVisual<FluidTankBlockEnt
 
     public TankFluidVisual(VisualizationContext ctx, FluidTankBlockEntity blockEntity, float partialTick) {
         super(ctx, blockEntity, partialTick);
-        for (int i = 0; i < surfaces.length; i++) {
-            surfaces[i] = ctx.instancerProvider()
-                    .instancer(TankFluidInstance.TYPE, TankFluidModel.get(i == 1))
-                    .createInstance();
-        }
+        this.ctx = ctx;
         marker = ctx.instancerProvider()
                 .instancer(InstanceTypes.TRANSFORMED, Models.block(Blocks.GLOWSTONE.defaultBlockState()))
                 .createInstance();
@@ -100,18 +98,35 @@ public class TankFluidVisual extends AbstractBlockEntityVisual<FluidTankBlockEnt
 
     @Override
     public void collectCrumblingInstances(Consumer<Instance> consumer) {
-        consumer.accept(surfaces[0]);
-        consumer.accept(surfaces[1]);
+        for (TankFluidInstance surface : surfaces) if (surface != null) consumer.accept(surface);
     }
 
     @Override
     protected void _delete() {
-        for (TankFluidInstance surface : surfaces) surface.delete();
+        dropSurfaces();
         marker.delete();
+    }
+
+    private void createSurfaces() {
+        if (surfaces[0] != null) return;
+        for (int i = 0; i < surfaces.length; i++) {
+            surfaces[i] = ctx.instancerProvider()
+                    .instancer(TankFluidInstance.TYPE, TankFluidModel.get(i == 1))
+                    .createInstance();
+        }
+    }
+
+    private void dropSurfaces() {
+        for (int i = 0; i < surfaces.length; i++) {
+            if (surfaces[i] != null) surfaces[i].delete();
+            surfaces[i] = null;
+        }
     }
 
     private void syncSurface(float partialTick) {
         boolean on = TiltedTankFluid.drawnOnTheGpu();
+        if (on) createSurfaces();
+        else dropSurfaces();
 
         TiltedTankFluid.Surface resolved = on ? TiltedTankFluid.resolve(blockEntity, partialTick) : null;
         // The marker tracks the SURFACE, not the tank: drawn beside every tank it said nothing, since a
@@ -121,7 +136,7 @@ public class TankFluidVisual extends AbstractBlockEntityVisual<FluidTankBlockEnt
         placeMarker(resolved != null && PipesNPhysicsConfig.FLUID_DEBUG_RENDER.get());
         if (resolved == null) {
             report(false, null);
-            for (TankFluidInstance hidden : surfaces) hidden.hide().setChanged();
+            if (on) for (TankFluidInstance hidden : surfaces) hidden.hide().setChanged();
             return;
         }
         report(true, resolved);

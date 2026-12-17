@@ -242,6 +242,7 @@ final class TestWorld implements FlowSite {
                 @Override public boolean holds(FluidKind kind) { return kind == WATER && amount > 0; }
                 @Override public boolean allows(Parcel fluid) { return true; }
                 @Override public void recordMoved(int signedMb) {}
+                @Override public void recordRefunded(int mb) {}
                 @Override public void delivered() {}
                 @Override public boolean present() { return true; }
                 @Override public boolean isOpenEnd() { return false; }

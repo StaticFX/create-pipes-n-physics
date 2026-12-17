@@ -35,7 +35,8 @@ public record PipeStatusPayload(
         boolean hasPumpLoad,
         float pumpHeadAgainst,
         float pumpFrictionFactor,
-        int holdsMb
+        int holdsMb,
+        @Nullable PipeExpert expert
 ) implements CustomPacketPayload {
     // The headline state — the "status" byte on the wire.
     public static final byte STATUS_NOT_CONNECTED = 0;
@@ -76,7 +77,13 @@ public record PipeStatusPayload(
     /** The all-zero answer for a position with no network: every optional section is absent. */
     public static PipeStatusPayload notConnected(BlockPos pos) {
         return new PipeStatusPayload(pos, STATUS_NOT_CONNECTED, 0, null, FluidStack.EMPTY,
-                false, 0, false, 0, 0, DETAIL_NONE, false, 0, false, 0, 0, 0);
+                false, 0, false, 0, 0, DETAIL_NONE, false, 0, false, 0, 0, 0, null);
+    }
+
+    public PipeStatusPayload withExpert(PipeExpert expert) {
+        return new PipeStatusPayload(pos, status, mbPerTick, flowDirection, fluid, hasPressure, pressureBlocks,
+                hasHeadroom, headroomBlocks, headTotalBlocks, statusDetail, hasSuctionMargin, suctionMarginBlocks,
+                hasPumpLoad, pumpHeadAgainst, pumpFrictionFactor, holdsMb, expert);
     }
 
     private static void write(RegistryFriendlyByteBuf buf, PipeStatusPayload payload) {
@@ -97,6 +104,8 @@ public record PipeStatusPayload(
         buf.writeFloat(payload.pumpHeadAgainst);
         buf.writeFloat(payload.pumpFrictionFactor);
         buf.writeVarInt(payload.holdsMb);
+        buf.writeBoolean(payload.expert != null);
+        if (payload.expert != null) payload.expert.write(buf);
     }
 
     private static PipeStatusPayload read(RegistryFriendlyByteBuf buf) {
@@ -117,11 +126,12 @@ public record PipeStatusPayload(
         float pumpHeadAgainst = buf.readFloat();
         float pumpFrictionFactor = buf.readFloat();
         int holdsMb = buf.readVarInt();
+        PipeExpert expert = buf.readBoolean() ? PipeExpert.read(buf) : null;
         return new PipeStatusPayload(pos, status, mbPerTick,
                 directionId < 0 ? null : Direction.from3DDataValue(directionId),
                 fluid, hasPressure, pressure, hasHeadroom, headroom, headTotal,
                 statusDetail, hasSuctionMargin, suctionMargin,
-                hasPumpLoad, pumpHeadAgainst, pumpFrictionFactor, holdsMb);
+                hasPumpLoad, pumpHeadAgainst, pumpFrictionFactor, holdsMb, expert);
     }
 
     @Override

@@ -9,32 +9,28 @@
 // material shaders (which come after, in the same compilation unit) write the ones that differ per mesh
 // and read the plain globals below.
 
-flat out vec3 pnp_boxCenter;
-flat out vec3 pnp_boxHalf;
-flat out vec3 pnp_planeNormal;
-flat out float pnp_planeOffset;
+// Packed into vec4s: each varying takes a whole slot, and under a shader pack the pack's own
+// varyings need them (NVIDIA C5041 "cannot locate suitable resource").
+flat out vec4 pnp_boxV;    // centre, plane offset
+flat out vec4 pnp_halfV;   // half extents, debug
+flat out vec4 pnp_planeV;  // normal, cut-at-water (the material shader sets w)
 flat out vec4 pnp_sprite;
-flat out float pnp_debug;
-// The slosh and the tank's centre, both in plane coordinates, and the ripple height, everything
-// pnp_waveHeight needs, so the fragment stage can evaluate the same surface the vertex stage displaced.
-flat out vec2 pnp_slosh;
-flat out vec2 pnp_centreUv;
-flat out float pnp_waveAmp;
-flat out float pnp_heave;
-flat out float pnp_extent;
-flat out float pnp_stir;
-// Whether this mesh is CUT by the water or IS the water. The surface must never be water-tested: it
-// interpolates linearly between displaced vertices while the test evaluates the field exactly, so across
-// every trough the chord sits above the curve and the surface would be punched full of moving holes.
-flat out float pnp_cutAtWater;
+flat out vec4 pnp_waveV;   // slosh, centre in plane coordinates
+flat out vec4 pnp_waveW;   // ripple height, heave, extent, stir
 out vec3 pnp_worldPos;
-// Where this fragment sits IN THE PLANE, for the wave field, whose basis is world-locked so the waves do
-// not spin with the hull. Distinct from pnp_texUv, which is laid out in the TANK's frame: the water is
-// carried by the tank, so its texture has to travel with it or it scrolls whenever the ship moves.
-out vec2 pnp_planeUv;
-out vec2 pnp_texUv;
+out vec4 pnp_uvV;          // plane uv (wave field), tank uv (texture)
 
 // Not varyings, vertex-stage scratch the material shaders read back.
+vec3 pnp_boxCenter;
+vec3 pnp_boxHalf;
+vec3 pnp_planeNormal;
+float pnp_planeOffset;
+vec2 pnp_slosh;
+vec2 pnp_centreUv;
+float pnp_waveAmp;
+float pnp_heave;
+float pnp_extent;
+float pnp_stir;
 vec3 pnp_tangent;
 vec3 pnp_bitangent;
 float pnp_radius;
@@ -65,7 +61,6 @@ void flw_instanceVertex(in FlwInstance i) {
     pnp_planeNormal = n;
     pnp_planeOffset = i.planeOffset;
     pnp_sprite = i.uv;
-    pnp_debug = i.debug;
     // The slosh arrives as a vector in the tank's own frame, so that Java never has to reproduce this
     // basis and the two can never disagree about which way the water is leaning.
     pnp_slosh = pnp_toPlane(i.slosh);
@@ -74,4 +69,10 @@ void flw_instanceVertex(in FlwInstance i) {
     pnp_heave = i.heave;
     pnp_extent = pnp_radius;
     pnp_stir = i.stir;
+
+    pnp_boxV = vec4(pnp_boxCenter, pnp_planeOffset);
+    pnp_halfV = vec4(pnp_boxHalf, i.debug);
+    pnp_planeV = vec4(n, 0.0);
+    pnp_waveV = vec4(pnp_slosh, pnp_centreUv);
+    pnp_waveW = vec4(pnp_waveAmp, pnp_heave, pnp_extent, pnp_stir);
 }

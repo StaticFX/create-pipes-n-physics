@@ -7,8 +7,8 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-/** DEV/TEST-ONLY: ignores TestFluidVariants temperatures in fluid sameness, like CROWNS (#96). */
-@Mixin(value = FluidStack.class, remap = false)
+/** DEV/TEST-ONLY: ignores TestFluidVariants temperatures in fluid sameness, like CROWNS (#96). Runs before CROWNS, whose own injector returns early. */
+@Mixin(value = FluidStack.class, remap = false, priority = 800)
 public abstract class FluidStackSamenessMixin {
     @Inject(method = "isSameFluidSameComponents", at = @At("RETURN"), cancellable = true)
     private static void pipesnphysics$ignoreTestTemperature(FluidStack a, FluidStack b,

@@ -113,27 +113,27 @@ public final class BrigadePass {
      * A junction/gate slot answers on the ARRIVAL snapshot, never its live level, so a manifold
      * serves every branch instead of only whichever ticks first. See {@link #snapshotSlots}.
      */
-    int pullArrivingAt(FlowingRun puller, Parcel wanted, int amount, Set<Integer> visited) {
+    Parcel pullArrivingAt(FlowingRun puller, Parcel wanted, int amount, Set<Integer> visited) {
         int nodeIndex = puller.upstreamNode();
-        if (amount <= 0 || !visited.add(nodeIndex)) return 0;
+        if (amount <= 0 || !visited.add(nodeIndex)) return Parcel.EMPTY;
         Reservoir reservoir = network.reservoirAt(nodeIndex);
         if (reservoir != null) return reservoir.drain(wanted, amount);
 
         CellStore slot = network.slotAt(nodeIndex);
         if (slot != null) {
             if (slot.amount() > 0 && !Parcel.same(slot.fluid(), wanted)) {
-                return 0;
+                return Parcel.EMPTY;
             }
             if (slotArrival.getOrDefault(nodeIndex, 0) < puller.flowDepth()
                     && !nothingMoreArrivesAt(nodeIndex, wanted, puller.flowDepth())) {
-                return 0;
+                return Parcel.EMPTY;
             }
-            return slot.extract(amount).amount();
+            return slot.extract(amount);
         }
-        int got = 0;
+        Parcel got = Parcel.EMPTY;
         for (FlowingRun feeder : feedersInto.getOrDefault(nodeIndex, List.of())) {
-            if (got >= amount) break;
-            got += feeder.pullFromTail(wanted, amount - got, visited);
+            if (got.amount() >= amount) break;
+            got = Parcel.merge(got, feeder.pullFromTail(wanted, amount - got.amount(), visited));
         }
         return got;
     }

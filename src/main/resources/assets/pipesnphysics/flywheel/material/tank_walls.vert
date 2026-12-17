@@ -9,10 +9,9 @@ void flw_materialVertex() {
 
     flw_vertexPos = vec4(pos, 1.0);
     pnp_worldPos = pos;
-    pnp_cutAtWater = 1.0;
-    pnp_planeUv = pnp_toPlane(pos);
+    pnp_planeV.w = 1.0;
     // Tile off the two axes this face actually spans, which is what keeps a wall's texture square instead
     // of smeared along whichever axis it happens to be flat in. The face normal is constant across a box
     // face, so choosing per vertex and choosing per pixel come to the same thing.
-    pnp_texUv = pnp_tankLocalUv(pos - pnp_boxCenter, flw_vertexNormal);
+    pnp_uvV = vec4(pnp_toPlane(pos), pnp_tankLocalUv(pos - pnp_boxCenter, flw_vertexNormal));
 }

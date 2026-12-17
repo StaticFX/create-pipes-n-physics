@@ -420,6 +420,45 @@ public class CollisionTests {
         });
     }
 
+    /** Pipe cells carry the temperature of the tank they were drawn from, not the sink's (#96 review). */
+    @GameTest(template = "physics/collision_flat_run", templateNamespace = PipesNPhysics.ID, timeoutTicks = 120)
+    public static void drawnWaterKeepsItsSourceTemperatureEastward(GameTestHelper helper) {
+        drawnWaterKeepsItsSourceTemperature(helper, new BlockPos(1, 1, 1), new BlockPos(5, 1, 1));
+    }
+
+    @GameTest(template = "physics/collision_flat_run", templateNamespace = PipesNPhysics.ID, timeoutTicks = 120)
+    public static void drawnWaterKeepsItsSourceTemperatureWestward(GameTestHelper helper) {
+        drawnWaterKeepsItsSourceTemperature(helper, new BlockPos(5, 1, 1), new BlockPos(1, 1, 1));
+    }
+
+    private static void drawnWaterKeepsItsSourceTemperature(GameTestHelper helper, BlockPos source, BlockPos sink) {
+        float hot = 345f;
+        helper.runAfterDelay(5, () -> {
+            handler(helper, source).fill(TestFluidVariants.warm(Fluids.WATER, 8000, hot), IFluidHandler.FluidAction.EXECUTE);
+            handler(helper, sink).fill(TestFluidVariants.warm(Fluids.WATER, 1000, 290f), IFluidHandler.FluidAction.EXECUTE);
+            EngineTickHandler.markChanged(helper.getLevel(), helper.absolutePos(new BlockPos(3, 1, 1)));
+        });
+        helper.runAfterDelay(80, () -> {
+            int wet = 0;
+            for (int x = 2; x <= 4; x++) {
+                BlockPos rel = new BlockPos(x, 1, 1);
+                PipeStore.Store store = PipeStore.at(helper.getLevel(), helper.absolutePos(rel));
+                if (store == null || store.amount() <= 0) continue;
+                wet++;
+                float temperature = TestFluidVariants.temperature(store.fluid());
+                if (temperature != hot) {
+                    helper.fail("pipe at " + rel.toShortString() + " holds water at " + temperature + " K, not the source's " + hot + " K");
+                    return;
+                }
+            }
+            if (wet == 0) {
+                helper.fail("no water entered the run");
+                return;
+            }
+            helper.succeed();
+        });
+    }
+
     /**
      * Crossing the streams with NO flow: two tanks of different fluids joined by a pipe must still
      * react. The brigade never catches this (the water pass and lava pass each bail with a single

@@ -216,7 +216,7 @@ public class GoggleProbeTests {
                 }
                 PipeStatusPayload flowing = new PipeStatusPayload(BlockPos.ZERO,
                         PipeStatusPayload.STATUS_FLOWING, 100, null, new FluidStack(Fluids.WATER, 1),
-                        true, 1f, true, 3f, 5f, PipeStatusPayload.DETAIL_NONE, false, 0, false, 0, 0, 0);
+                        true, 1f, true, 3f, 5f, PipeStatusPayload.DETAIL_NONE, false, 0, false, 0, 0, 0, null);
                 if (!PipeStatusText.showsReach(flowing)) {
                     helper.fail("a flowing pipe with headroom must still show the reach line");
                 }

@@ -27,6 +27,7 @@ import de.devin.pipesnphysics.engine.FluidEngine;
 import de.devin.pipesnphysics.engine.PipeFlowExecutor;
 import de.devin.pipesnphysics.engine.Solution;
 import de.devin.pipesnphysics.engine.boundary.BoundaryColumn;
+import de.devin.pipesnphysics.engine.boundary.RelayLedger;
 import de.devin.pipesnphysics.engine.boundary.FluidCaps;
 import de.devin.pipesnphysics.engine.boundary.HandlerRoles;
 import de.devin.pipesnphysics.engine.boundary.OpenEndPipes;
@@ -433,6 +434,66 @@ public class RelayHandlerTests {
      * WATER on null+sides) is forced to the relay role: the column must resolve the top LAVA AND keep
      * {@code accessFace=UP} so a real drain through {@code handler(level)} yields LAVA, not the null WATER.
      */
+    /** A relay holding only its own delivered fluid is a plain vessel, whatever another tank of it holds (#95 review). */
+    @GameTest(template = "common/single_pump", templateNamespace = PipesNPhysics.ID, timeoutTicks = 100, batch = "relayDetector")
+    public static void relayOwnShareIgnoresItsOtherFluids(GameTestHelper helper) {
+        BlockPos rel = new BlockPos(1, 2, 1);
+        BlockPos pos = helper.absolutePos(rel);
+        FluidHandlerApi.setRole(Blocks.SLIME_BLOCK, FluidHandlerRole.RELAY);
+        try {
+            Level level = helper.getLevel();
+            helper.setBlock(rel, Blocks.SLIME_BLOCK);
+            FluidTank[] tanks = TestSideHandlers.twoTanksAt(pos);
+            tanks[0].fill(new FluidStack(Fluids.WATER, 500), IFluidHandler.FluidAction.EXECUTE);
+            tanks[1].fill(new FluidStack(Fluids.LAVA, 1000), IFluidHandler.FluidAction.EXECUTE);
+            RelayLedger.record(level, pos, 500); // the water is the engine's own
+            Node node = new Node(0, pos, Node.Kind.HANDLER, pos.getY() + 0.5, null, null, null);
+            BoundaryColumn column = BoundaryColumn.resolve(level, node);
+            if (column == null) {
+                helper.fail("relay resolved to no column");
+                return;
+            }
+            if (column.isInfiniteSource()) {
+                helper.fail("relay holding only its own water resolved as a source — the lava tank was counted as held");
+                return;
+            }
+        } finally {
+            FluidHandlerApi.clearRole(Blocks.SLIME_BLOCK);
+            RelayLedger.forget(helper.getLevel(), pos);
+        }
+        helper.succeed();
+    }
+
+    /** A relay holding only engine-delivered fluid stays drainable when it drains only by amount (#95 review). */
+    @GameTest(template = "common/single_pump", templateNamespace = PipesNPhysics.ID, timeoutTicks = 100, batch = "relayDetector")
+    public static void relayOfOwnFluidStaysDrainableThroughIntDrain(GameTestHelper helper) {
+        TestSideHandlers.clear();
+        FluidHandlerApi.setRole(Blocks.HONEY_BLOCK, FluidHandlerRole.RELAY);
+        try {
+            Level level = helper.getLevel();
+            BlockPos rel = new BlockPos(1, 2, 1);
+            BlockPos pos = helper.absolutePos(rel);
+            helper.setBlock(rel, Blocks.HONEY_BLOCK);
+            TestSideHandlers.intDrainOnlyAt(pos).fill(new FluidStack(Fluids.WATER, 500), IFluidHandler.FluidAction.EXECUTE);
+            RelayLedger.record(level, pos, 500); // all of it is the engine's own
+            Node node = new Node(0, pos, Node.Kind.HANDLER, pos.getY() + 0.5, null, null, null);
+            BoundaryColumn column = BoundaryColumn.resolve(level, node);
+            if (column == null) {
+                helper.fail("relay resolved to no column");
+                return;
+            }
+            if (column.heldFluids().isEmpty()) {
+                helper.fail("relay of its own 500 mB reads undrainable — the network can never draw it back");
+                return;
+            }
+        } finally {
+            FluidHandlerApi.clearRole(Blocks.HONEY_BLOCK);
+            RelayLedger.forget(helper.getLevel(), helper.absolutePos(new BlockPos(1, 2, 1)));
+            TestSideHandlers.clear();
+        }
+        helper.succeed();
+    }
+
     @GameTest(template = "common/single_pump", templateNamespace = PipesNPhysics.ID, timeoutTicks = 100, batch = "relayDetector")
     public static void relaySideSpecificDrainsThroughAccessFace(GameTestHelper helper) {
         TestSideHandlers.clear();

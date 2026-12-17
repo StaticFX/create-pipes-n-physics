@@ -7,6 +7,8 @@ import net.neoforged.neoforge.fluids.FluidStack;
 import net.neoforged.neoforge.fluids.capability.IFluidHandler;
 import net.neoforged.neoforge.fluids.capability.templates.FluidTank;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -20,6 +22,14 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class FluidKinds {
     private static final Map<Key, FluidKind> KINDS = new ConcurrentHashMap<>();
+    private static final int EXACT_LIMIT = 1024;
+    /** Recent exact stacks to their kind, so a fluid with many variants is not scanned on every lookup. */
+    private static final Map<Exact, FluidKind> EXACT = Collections.synchronizedMap(new LinkedHashMap<>(64, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<Exact, FluidKind> eldest) {
+            return size() > EXACT_LIMIT;
+        }
+    });
 
     private FluidKinds() {}
 
@@ -36,9 +46,32 @@ public final class FluidKinds {
         }
     }
 
+    /** A lookup key compared on fluid and exact components. */
+    private record Exact(FluidStack template) {
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof Exact exact && template.getFluid() == exact.template.getFluid()
+                    && sameComponents(template, exact.template);
+        }
+
+        @Override
+        public int hashCode() {
+            return FluidStack.hashFluidAndComponents(template);
+        }
+    }
+
     public static FluidKind kind(FluidStack stack) {
         if (stack.isEmpty()) return null;
-        return KINDS.computeIfAbsent(new Key(stack.copyWithAmount(1)), key -> new FluidKind(
+        Exact exact = new Exact(stack.copyWithAmount(1));
+        FluidKind known = EXACT.get(exact);
+        if (known != null) return known;
+        FluidKind kind = intern(exact.template());
+        EXACT.put(exact, kind);
+        return kind;
+    }
+
+    private static FluidKind intern(FluidStack template) {
+        return KINDS.computeIfAbsent(new Key(template), key -> new FluidKind(
                 BuiltInRegistries.FLUID.getKey(key.template().getFluid()).toString(),
                 key.template().getFluid().getFluidType().isLighterThanAir(),
                 key.template(),

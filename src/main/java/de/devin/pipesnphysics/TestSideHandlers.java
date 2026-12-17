@@ -47,6 +47,8 @@ public final class TestSideHandlers {
     private static final Map<BlockPos, FluidTank> MACHINE_INPUT = new HashMap<>();
     private static final Map<BlockPos, FluidTank> MACHINE_OUTPUT = new HashMap<>();
     private static final Map<BlockPos, IFluidHandler> MACHINE = new HashMap<>();
+    private static final Map<BlockPos, FluidTank> INT_DRAIN_ONLY = new HashMap<>();
+    private static final Map<BlockPos, FluidTank[]> TWO_TANKS = new HashMap<>();
 
     private TestSideHandlers() {}
 
@@ -69,6 +71,29 @@ public final class TestSideHandlers {
         // input tank it only ever accepts into and an output tank it only ever gives from.
         event.registerBlock(Capabilities.FluidHandler.BLOCK,
                 (level, pos, state, be, side) -> machineAt(pos), Blocks.DIAMOND_BLOCK);
+        // Docking-connector shape: drains only by amount, drain(FluidStack) answers empty.
+        event.registerBlock(Capabilities.FluidHandler.BLOCK,
+                (level, pos, state, be, side) -> intDrainOnlyAt(pos), Blocks.HONEY_BLOCK);
+        // A relay with a second tank of another fluid.
+        event.registerBlock(Capabilities.FluidHandler.BLOCK, (level, pos, state, be, side) -> {
+            FluidTank[] tanks = twoTanksAt(pos);
+            return new CombinedTankWrapper(tanks[0], tanks[1]);
+        }, Blocks.SLIME_BLOCK);
+    }
+
+    /** Two 1000 mB tanks behind one handler, the first drained first. */
+    public static FluidTank[] twoTanksAt(BlockPos pos) {
+        return TWO_TANKS.computeIfAbsent(pos.immutable(), p -> new FluidTank[] {new FluidTank(1000), new FluidTank(1000)});
+    }
+
+    /** A tank that drains only through drain(int), like create-aeronautics' docking-connector wrapper. */
+    public static FluidTank intDrainOnlyAt(BlockPos pos) {
+        return INT_DRAIN_ONLY.computeIfAbsent(pos.immutable(), p -> new FluidTank(1000) {
+            @Override
+            public FluidStack drain(FluidStack resource, FluidAction action) {
+                return FluidStack.EMPTY;
+            }
+        });
     }
 
     /** The backing tank for one face — a test fills this, then reads it through the engine. */
@@ -125,5 +150,7 @@ public final class TestSideHandlers {
         MACHINE_INPUT.clear();
         MACHINE_OUTPUT.clear();
         MACHINE.clear();
+        INT_DRAIN_ONLY.clear();
+        TWO_TANKS.clear();
     }
 }

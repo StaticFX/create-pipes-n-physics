@@ -690,10 +690,10 @@ final class SettlingRun {
             // otherwise a run whose flow stopped mid-fill sits forever a few mB short.
             if (deficit > hysteresisMb || (target[i] >= network.cellCapacity && deficit > 0)) {
                 if (want.isEmpty() || cell.room(want) <= 0) return false;
-                int got = reservoir.drain(want, Math.min(deficit, rate));
-                if (got <= 0) return false;
-                cell.insert(want, got);
-                ledger.moved(edge, got);
+                Parcel got = reservoir.drain(want, Math.min(deficit, rate));
+                if (got.isEmpty()) return false;
+                cell.insert(got, got.amount());
+                ledger.moved(edge, got.amount());
                 return true;
             }
         }
@@ -770,7 +770,7 @@ final class SettlingRun {
 
         for (Edge supply : network.graph.edgesOf(nodeIndex)) {
             if (supply.index() == edge.index()) continue;
-            int got = 0;
+            Parcel got = Parcel.EMPTY;
             Parcel fluid;
             if (supply.pipes().isEmpty()) {
                 Reservoir source = network.reservoirAt(supply.other(nodeIndex));
@@ -803,11 +803,11 @@ final class SettlingRun {
                         got = behind.drain(fluid, want);
                     }
                 }
-                if (got <= 0) got = feed.extract(Math.min(want, feed.amount())).amount();
+                if (got.isEmpty()) got = feed.extract(Math.min(want, feed.amount()));
             }
-            if (got > 0) {
-                cell.insert(fluid, got);
-                ledger.moved(edge, got);
+            if (!got.isEmpty()) {
+                cell.insert(got, got.amount());
+                ledger.moved(edge, got.amount());
                 return true;
             }
         }
@@ -857,22 +857,22 @@ final class SettlingRun {
             if (!conductsThroughRun(fluid)) continue;
             int want = sink.probeFill(fluid, cap);
             if (want <= 0) return false;
-            int got;
+            Parcel got;
             if (source != null) {
                 got = source.drain(fluid, want);
             } else if (feed != null && Parcel.same(feed.fluid(), fluid)) {
-                got = feed.extract(Math.min(want, feed.amount())).amount();
+                got = feed.extract(Math.min(want, feed.amount()));
             } else {
                 continue;
             }
-            if (got <= 0) continue;
-            int delivered = sink.fill(fluid, got);
+            if (got.isEmpty()) continue;
+            int delivered = sink.fill(got, got.amount());
             // Two-phase: a sink accepting less than it simulated gets the remainder put straight
             // back where it was lifted from, which by construction still has the room for it.
-            if (delivered < got) {
-                int leftover = got - delivered;
-                if (source != null) source.refund(fluid, leftover);
-                else feed.insert(fluid, leftover);
+            if (delivered < got.amount()) {
+                int leftover = got.amount() - delivered;
+                if (source != null) source.refund(got, leftover);
+                else feed.insert(got, leftover);
             }
             if (delivered <= 0) continue;
             ledger.moved(edge, delivered);

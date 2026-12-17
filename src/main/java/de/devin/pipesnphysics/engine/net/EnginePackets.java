@@ -51,9 +51,9 @@ public final class EnginePackets {
     }
 
     public static void register(RegisterPayloadHandlersEvent event) {
-        // "3" since the pump range answer carries per-cell reach margins instead of reachable flags;
-        // the bump turns a mixed old/new pair into a clean protocol rejection rather than a misparse.
-        var registrar = event.registrar(PipesNPhysics.ID).versioned("3");
+        // "4" since the pipe status pair carries the goggle expert section. A bump turns a mixed
+        // old/new pair into a clean protocol rejection rather than a misparse.
+        var registrar = event.registrar(PipesNPhysics.ID).versioned("4");
         registrar.playToClient(
                 GraphOverlayPayload.TYPE,
                 GraphOverlayPayload.STREAM_CODEC,
@@ -118,7 +118,7 @@ public final class EnginePackets {
             if (!(ctx.player() instanceof ServerPlayer player)) return;
             if (!allowRequest(player, "pipesnphysics_probe_at", request.pos())) return;
             PacketDistributor.sendToPlayer(player,
-                    PipeProbe.probe(player.serverLevel(), request.pos()));
+                    PipeProbe.probe(player.serverLevel(), request.pos(), request.expert()));
         }));
     }
 }

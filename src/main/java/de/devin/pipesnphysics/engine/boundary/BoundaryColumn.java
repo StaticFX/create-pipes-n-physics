@@ -282,7 +282,7 @@ public final class BoundaryColumn {
             // draw-lip wall). contentMb is therefore the TOTAL held volume.
             total += inTank.getAmount();
             accumulate(present, inTank);
-            boolean drainable = !cap.drain(inTank.copyWithAmount(1), FluidAction.SIMULATE).isEmpty();
+            boolean drainable = !drainMatching(cap, inTank.copyWithAmount(1), FluidAction.SIMULATE).isEmpty();
             if (found.isEmpty() && drainable) {
                 found = inTank.copy();
             }
@@ -392,13 +392,17 @@ public final class BoundaryColumn {
     }
 
     /**
-     * What a relay holds: the most of what it would hand over at once and what its tanks report.
-     * Both are asked because either can under-read — a handler may cap one drain, and a wrapper that
-     * only implements the amount-based drain reports empty tanks (see {@link #drainMatching}).
+     * How much of the drainable fluid a relay holds: the most of what it would hand over at once and
+     * what its tanks of that fluid report. Both are asked because either can under-read — a handler may
+     * cap one drain, and a wrapper that only implements the amount-based drain reports empty tanks (see
+     * {@link #drainMatching}). Other fluids are left out, so held and the ledger's share count the same fluid.
      */
     private static int relayHeldMb(IFluidHandler cap, FluidStack drainable) {
         int inTanks = 0;
-        for (int tank = 0; tank < cap.getTanks(); tank++) inTanks += cap.getFluidInTank(tank).getAmount();
+        for (int tank = 0; tank < cap.getTanks(); tank++) {
+            FluidStack inTank = cap.getFluidInTank(tank);
+            if (FluidStack.isSameFluidSameComponents(inTank, drainable)) inTanks += inTank.getAmount();
+        }
         return Math.max(drainable.getAmount(), inTanks);
     }
 
