@@ -28,8 +28,18 @@ public final class Reservoir {
     private int netMb;
     /** mB drawn out this tick, net of refunds: an open end's yield caps the TICK, not each call. */
     private int drawnMb;
-    private double drawLipCapMb = Double.MAX_VALUE;
-    private double drawLipY = Double.NEGATIVE_INFINITY;
+    /** The lip cap per FRAME: a tank with a gas over its liquid gives each through its own surface. */
+    private final Lip liquidLip = new Lip();
+    private final Lip gasLip = new Lip();
+
+    private static final class Lip {
+        double capMb = Double.MAX_VALUE;
+        double y = Double.NEGATIVE_INFINITY;
+    }
+
+    private Lip lipFor(boolean gas) {
+        return gas ? gasLip : liquidLip;
+    }
 
     Reservoir(Vessel column, int maxFlowPerEndpoint) {
         this.column = column;
@@ -49,7 +59,8 @@ public final class Reservoir {
             if (!Parcel.same(column.contents(), fluid)) return Parcel.EMPTY;
             amount = Math.min(amount, column.contentMb() - drawnMb);
         }
-        int budget = (int) Math.min(amount, Math.min(giveRemaining, drawLipCapMb));
+        Lip lip = lipFor(fluid.lighterThanAir());
+        int budget = (int) Math.min(amount, Math.min(giveRemaining, lip.capMb));
         if (budget <= 0) return Parcel.EMPTY;
         if (!column.present()) return Parcel.EMPTY;
         Parcel probed = column.drain(fluid.withAmount(budget), true);
@@ -60,7 +71,7 @@ public final class Reservoir {
         giveRemaining -= moved.amount();
         netMb -= moved.amount();
         drawnMb += moved.amount();
-        drawLipCapMb -= moved.amount(); // the lip cap is per TICK, however many draws share it
+        lip.capMb -= moved.amount(); // the lip cap is per TICK, however many draws share it
         column.recordMoved(-moved.amount());
         return moved;
     }
@@ -103,8 +114,10 @@ public final class Reservoir {
         if (column.isBottomlessSink()) return 0;
         if (!column.present()) return 0;
         int supply = column.drain(fluid.withAmount(amount), true).amount();
-        if (drawLipY == Double.NEGATIVE_INFINITY) return supply;
-        int aboveLip = (int) Math.max(0, column.capacitance() * (drawHead() - drawLipY));
+        boolean gas = fluid.lighterThanAir();
+        double lipY = lipFor(gas).y;
+        if (lipY == Double.NEGATIVE_INFINITY) return supply;
+        int aboveLip = (int) Math.max(0, column.capacitance() * (column.drawHead(gas, netMb) - lipY));
         return Math.min(supply, aboveLip);
     }
 
@@ -152,14 +165,17 @@ public final class Reservoir {
      * Cap how fast this reservoir may be drawn down this tick — the lip rule: at most half the
      * volume above the lowest out-flowing opening at {@code lipY} (last {@link #DREGS_MB} at
      * once), reaching zero exactly at the lip, so a tank settles at the opening instead of
-     * flapping across it. Installed by the flowing pass (which knows the openings) and consumed
+     * flapping across it. {@code gas} picks the frame, of the fluid LEAVING rather than of whatever
+     * the vessel represents: a gas's {@code lipY} is mirrored (see {@link Vessel#drawHead}), so it
+     * can only be measured against the gas interface. Installed by the flowing pass (which knows the openings) and consumed
      * by every drain this tick, the settle phase included — same physical opening, same rule.
      */
-    void capDrawAtLip(double lipY) {
-        double aboveLip = column.capacitance() * (drawHead() - lipY);
+    void capDrawAtLip(boolean gas, double lipY) {
+        double aboveLip = column.capacitance() * (column.drawHead(gas, netMb) - lipY);
         double cap = aboveLip <= 0 ? 0 : Math.max(Math.min(aboveLip, DREGS_MB), 0.5 * aboveLip);
-        drawLipCapMb = Math.min(drawLipCapMb, cap);
-        drawLipY = lipY; // remembered for probeSupply — callers pre-merge to the lowest opening
+        Lip lip = lipFor(gas);
+        lip.capMb = Math.min(lip.capMb, cap);
+        lip.y = lipY; // remembered for probeSupply — callers pre-merge to the lowest opening
     }
 
     /**
@@ -180,16 +196,6 @@ public final class Reservoir {
      */
     double drawSurface() {
         return column.drawSurface(netMb);
-    }
-
-    /**
-     * The same, read in the frame of whatever this reservoir HOLDS — mirrored for a buoyant
-     * content, which reaches an opening by sinking to it. The lip cap installed on it is mirrored
-     * to match ({@code PipeWindow.drawLipY(.., gas)}), so the cap's {@code drawHead − lip} stays
-     * the volume that may actually leave in either frame.
-     */
-    private double drawHead() {
-        return column.drawHead(column.contents().lighterThanAir(), netMb);
     }
 
     /** The GAS interface elevation — where a lighter-than-air content ends, hanging from the top. */

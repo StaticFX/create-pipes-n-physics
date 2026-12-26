@@ -84,6 +84,11 @@ public final class BoundaryColumn {
     private boolean givesFromAnyLevel;
     /** More than one distinct fluid STANDS in this vessel, whether or not it hands them back. */
     private boolean severalFluids;
+    /**
+     * The gas share of a tank holding a liquid AND a gas over it, or -1 when {@link #contentMb} is
+     * the whole story. The two are separate bodies, so each sets its own surface.
+     */
+    private int gasMb = -1;
 
     private BoundaryColumn(BlockPos identity, BlockPos accessPos, double baseY,
                            int heightBlocks, int capacityMb, FluidStack contents, int contentMb,
@@ -220,12 +225,32 @@ public final class BoundaryColumn {
         int height = FluidTankGeometry.columnHeightBlocks(controller);
         BlockPos controllerPos = controller.getBlockPos();
         FluidStack fluid = inventory.getFluid();
+        // A tank derived from Create's may keep a gas beside its liquid in a second slot (Split the
+        // Atom's reinforced tank holds steam over water), which getFluid() never mentions.
+        FluidStack gas = gasBeside(inventory);
+        boolean both = !fluid.isEmpty() && !gas.isEmpty();
+        if (fluid.isEmpty()) fluid = gas;
         double baseY = FluidTankGeometry.columnBaseY(level, controllerPos, controller)
                 - CentrifugeField.headOffset(level, controllerPos, level.getGameTime())
                 + MomentumField.headOffset(level, controllerPos);
-        return finiteReservoir(controllerPos, pos, baseY, height, inventory.getCapacity(),
+        BoundaryColumn column = finiteReservoir(controllerPos, pos, baseY, height, inventory.getCapacity(),
                 fluid.copy(), fluid.getAmount(), SableCompat.getUpProjectionY(level, controllerPos))
                 .tankRendered();
+        if (both) {
+            column.heldFluids(List.of(fluid.copy(), gas.copy()));
+            column.severalFluids = true;
+            column.gasMb = gas.getAmount();
+        }
+        return column;
+    }
+
+    /** The lighter-than-air fluid a tank holds in a slot beyond its first, or empty (every stock tank). */
+    private static FluidStack gasBeside(FluidTank inventory) {
+        for (int slot = 1; slot < inventory.getTanks(); slot++) {
+            FluidStack held = inventory.getFluidInTank(slot);
+            if (!held.isEmpty() && held.getFluid().getFluidType().isLighterThanAir()) return held;
+        }
+        return FluidStack.EMPTY;
     }
 
     /**
@@ -747,7 +772,7 @@ public final class BoundaryColumn {
     /** The head this column would have FULL — the solver's capacity ceiling, on the same datum as {@link #head}. */
     public double fullHead(boolean gas) {
         if (tankRender) {
-            int room = capacityMb - contentMb;
+            int room = capacityMb - contentMb - Math.max(gasMb, 0);
             return gas ? -gasSurface(room) : renderedSurface(room);
         }
         double span = heightBlocks * fillScale;
@@ -916,7 +941,9 @@ public final class BoundaryColumn {
     public double gasSurface(int deltaMb) {
         double top = baseY + heightBlocks * fillScale;
         if (!tankRender) return top - fraction(deltaMb) * heightBlocks * fillScale;
-        double renderedGap = TANK_RENDER_CEILING + fraction(deltaMb) * (heightBlocks - TANK_RENDER_LOSS);
+        double fraction = gasMb < 0 || capacityMb <= 0 ? fraction(deltaMb)
+                : Math.clamp((double) (gasMb + deltaMb) / capacityMb, 0, 1);
+        double renderedGap = TANK_RENDER_CEILING + fraction * (heightBlocks - TANK_RENDER_LOSS);
         return top - renderedGap * fillScale;
     }
 

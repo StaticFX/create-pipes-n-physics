@@ -1196,7 +1196,8 @@ public class PumpTests {
         BlockPos pump = new BlockPos(2, 1, 1);
         List<ResourceLocation> addonPumps = List.of(
                 ResourceLocation.fromNamespaceAndPath("tfmg", "electric_pump"),
-                ResourceLocation.fromNamespaceAndPath("powergrid", "electric_pump"));
+                ResourceLocation.fromNamespaceAndPath("powergrid", "electric_pump"),
+                ResourceLocation.fromNamespaceAndPath("sta", "industrial_pump"));
 
         int tick = 10;
         for (ResourceLocation id : addonPumps) {
