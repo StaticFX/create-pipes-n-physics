@@ -26,6 +26,7 @@
   ],
   "client": [
     "GlassPipeVisualMixin",
+    "StraightPipeChunkMixin",
     "TransparentStraightPipeRendererMixin",
     "PonderSceneOverrideMixin",
     "PonderSceneTickMixin",

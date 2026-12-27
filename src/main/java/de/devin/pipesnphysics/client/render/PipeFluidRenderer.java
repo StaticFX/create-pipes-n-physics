@@ -26,7 +26,6 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
 import net.minecraft.util.Mth;
 import net.minecraft.world.inventory.InventoryMenu;
-import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
@@ -57,7 +56,7 @@ import java.util.Map;
  *
  * Backend-agnostic by design: it draws from {@link RenderLevelStageEvent} rather than a BER,
  * because under Flywheel Create's pipe BER is suppressed — an event hook always runs. It is a
- * deliberately simple per-frame scan of nearby {@link StraightPipeBlockEntity}s — complete,
+ * deliberately simple per-frame scan of nearby {@link StraightPipeBlockEntity}s ({@link StraightPipeChunk}) — complete,
  * because only straight/glass pipes have a window (opaque pipes hide their contents). A Sable
  * contraption's pipes are NOT in the chunks around the camera, so each nearby contraption's own
  * plot is swept as well and its cells drawn through its frame ({@link SubLevelDraw}). The
@@ -201,10 +200,9 @@ public final class PipeFluidRenderer {
                         instanceof LevelChunk chunk)) {
                     continue;
                 }
-                for (BlockEntity be : chunk.getBlockEntities().values()) {
-                    if (be instanceof StraightPipeBlockEntity pipe) {
-                        drewAny |= renderCell(level, pipe, capacity, camera, frame, poseStack, now);
-                    }
+                for (StraightPipeBlockEntity pipe : ((StraightPipeChunk) chunk).pipesnphysics$straightPipes()) {
+                    if (pipe.isRemoved()) continue;
+                    drewAny |= renderCell(level, pipe, capacity, camera, frame, poseStack, now);
                 }
             }
         }
