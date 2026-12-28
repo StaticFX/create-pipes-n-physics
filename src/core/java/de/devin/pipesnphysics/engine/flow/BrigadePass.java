@@ -262,6 +262,9 @@ public final class BrigadePass {
      */
     private void installLipCaps() {
         boolean drainAny = network.params.pumpDrainAnyLevel();
+        // The frame is the PASS's fluid, not the vessel's representative one: a tank holding a gas
+        // over a liquid gives each through its own surface.
+        boolean gas = SettlingRun.lighterThanAir(fluid);
         Map<Reservoir, Double> lowestLip = new HashMap<>();
         for (Node node : network.graph.nodes()) {
             Reservoir reservoir = network.reservoirAt(node.index());
@@ -269,7 +272,6 @@ public final class BrigadePass {
             // A buoyant column gets the MIRRORED lip rather than being exempted: its gate is the
             // aperture's top and everything is negated, so the same "most permissive opening"
             // merge picks the HIGHEST one — the first a ceiling pocket grows down to.
-            boolean gas = SettlingRun.lighterThanAir(reservoir.contents());
             for (Edge edge : network.graph.edgesOf(node.index())) {
                 FlowingRun run = runs.get(edge.index());
                 if (run == null || run.upstreamNode() != node.index()) continue;
@@ -280,7 +282,7 @@ public final class BrigadePass {
                         network.site.drawLipY(opening, pumpPulls, gas), Math::min);
             }
         }
-        lowestLip.forEach(Reservoir::capDrawAtLip);
+        lowestLip.forEach((reservoir, lip) -> reservoir.capDrawAtLip(gas, lip));
     }
 
     /** Whether the far end of {@code edge} is a pump whose PULL side faces this endpoint. */

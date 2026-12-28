@@ -545,12 +545,18 @@ final class FluidPass {
      */
     private boolean runAcceptsFluid(Edge edge) {
         List<Cell> pipes = edge.pipes();
-        if (pipes.isEmpty()) return true;
+        if (pipes.isEmpty()) return pumpAdmits(edge.a(), edge.b()) && pumpAdmits(edge.b(), edge.a());
         // The END faces are one-sided: only the run's own cells carry a gate here, never the node
-        // they open onto (see PipeGates.admits).
+        // they open onto, unless that node is a pump (see PipeGates.admits).
         return site.admits(pipes.getFirst(), graph.node(edge.a()).pos(), sample)
                 && site.conductsAlong(pipes, sample)
                 && site.admits(pipes.getLast(), graph.node(edge.b()).pos(), sample);
+    }
+
+    /** A pump sitting straight on its neighbour has no run cell to ask, so its own filter is asked here. */
+    private boolean pumpAdmits(int nodeIndex, int towardIndex) {
+        Node node = graph.node(nodeIndex);
+        return !node.isPump() || site.admits(node.pos(), graph.node(towardIndex).pos(), sample);
     }
 
     /**

@@ -3,6 +3,7 @@ package de.devin.pipesnphysics.engine.store;
 import com.simibubi.create.content.fluids.FluidPropagator;
 import com.simibubi.create.content.fluids.FluidTransportBehaviour;
 import de.devin.pipesnphysics.engine.graph.PipeGeometry;
+import de.devin.pipesnphysics.engine.pump.Pumps;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.Level;
@@ -43,10 +44,19 @@ public final class PipeGates {
      * the ONE-SIDED question, for a boundary whose other side is not part of the run: an endpoint
      * (a tank, a mouth, a pump) or the NODE a run ends at. A node's own gate is deliberately not
      * asked there: a fully shut valve is a node the solver already models as a dead end, and
-     * walling the run into it instead would cost the pump its held column.
+     * walling the run into it instead would cost the pump its held column. A PUMP node is the
+     * exception: a pump with a filter of its own (Split the Atom's industrial pump) is on no run's
+     * cell list, so unless its flank is asked here nothing ever reads that filter.
      */
     public static boolean admits(Level level, BlockPos pos, BlockPos neighbour, FluidStack fluid) {
         if (fluid.isEmpty()) return true;
+        return opens(level, pos, neighbour, fluid)
+                && (!Pumps.isPump(level, neighbour, level.getBlockState(neighbour))
+                        || opens(level, neighbour, pos, fluid));
+    }
+
+    /** Whether the cell at {@code pos}, by its own gate alone, passes {@code fluid} toward its neighbour. */
+    private static boolean opens(Level level, BlockPos pos, BlockPos neighbour, FluidStack fluid) {
         FluidTransportBehaviour pipe = FluidPropagator.getPipe(level, pos);
         if (pipe == null) return true; // a tank, a mouth, anything that is not a pipe has no gate
         Direction face = PipeGeometry.between(pos, neighbour);
