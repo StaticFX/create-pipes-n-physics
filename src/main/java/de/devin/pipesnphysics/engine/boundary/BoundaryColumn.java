@@ -10,8 +10,7 @@ import de.devin.pipesnphysics.PipesNPhysicsConfig;
 import de.devin.pipesnphysics.api.IntakeApi;
 import de.devin.pipesnphysics.compat.SableCompat;
 import de.devin.pipesnphysics.engine.graph.Node;
-import de.devin.pipesnphysics.engine.motion.CentrifugeField;
-import de.devin.pipesnphysics.engine.motion.MomentumField;
+import de.devin.pipesnphysics.engine.motion.MotionHead;
 import de.devin.pipesnphysics.engine.solve.NetworkSolver;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -221,8 +220,8 @@ public final class BoundaryColumn {
         BlockPos controllerPos = controller.getBlockPos();
         FluidStack fluid = inventory.getFluid();
         double baseY = FluidTankGeometry.columnBaseY(level, controllerPos, controller)
-                - CentrifugeField.headOffset(level, controllerPos, level.getGameTime())
-                + MomentumField.headOffset(level, controllerPos);
+                + MotionHead.offsetAt(level, controllerPos,
+                        FluidTankGeometry.worldCenter(level, controllerPos, controller));
         return finiteReservoir(controllerPos, pos, baseY, height, inventory.getCapacity(),
                 fluid.copy(), fluid.getAmount(), SableCompat.getUpProjectionY(level, controllerPos))
                 .tankRendered();
@@ -247,7 +246,7 @@ public final class BoundaryColumn {
      * only when the pulley is removed; break-and-replace turns it back into a drainer.
      */
     private static BoundaryColumn resolveHosePulley(Level level, BlockPos pos, IFluidHandler cap) {
-        double baseY = SableCompat.getWorldY(level, pos) - 0.5;
+        double baseY = MotionHead.effectiveY(level, pos) - 0.5;
         FluidStack drainable = cap.getFluidInTank(0);
         boolean drainableBody = !drainable.isEmpty()
                 && !cap.drain(drainable.copyWithAmount(1), FluidAction.SIMULATE).isEmpty();
@@ -295,8 +294,7 @@ public final class BoundaryColumn {
         // not a tank) — so this is where the access face rides onto the column for the later
         // transfer, and capacity/contents come from the plumbed FACE's own wrapper.
         double baseY = SableCompat.getColumnBaseY(level, pos, 1, 1)
-                - CentrifugeField.headOffset(level, pos, level.getGameTime())
-                + MomentumField.headOffset(level, pos);
+                + MotionHead.offset(level, pos);
         BoundaryColumn column = finiteReservoir(pos, pos, baseY, 1, capacity, found, total,
                 SableCompat.getUpProjectionY(level, pos)).accessFace(face).heldFluids(held);
         column.severalFluids = present.size() > 1;
@@ -371,7 +369,7 @@ public final class BoundaryColumn {
      */
     private static BoundaryColumn relayEndpoint(Level level, BlockPos pos, Direction face, IFluidHandler cap,
                                                 boolean pushedInto) {
-        double baseY = SableCompat.getWorldY(level, pos) - 0.5;
+        double baseY = MotionHead.effectiveY(level, pos) - 0.5;
         // A relay a running pump PUSHES into is a SINK, whatever it could give. A relay passes fluid
         // through to wherever its far end is, so it usually CAN give too, and drain-priority then made
         // it a full one-way source sitting on the pump's outlet: the push had nowhere to go and nothing
@@ -442,7 +440,7 @@ public final class BoundaryColumn {
     public static BoundaryColumn forOpenEnd(Level level, Node openEndNode, boolean networkSpilled,
                                             boolean underSuction) {
         BlockPos space = openEndNode.pos();
-        double bottom = SableCompat.getWorldY(level, space) - 0.5;
+        double bottom = MotionHead.effectiveY(level, space) - 0.5;
         FluidStack intake = intakeFluid(level, space, openEndNode.openFace(), networkSpilled,
                 drawsInThrough(openEndNode.openFace()) || underSuction);
         boolean canIntake = !intake.isEmpty();

@@ -2,6 +2,7 @@ package de.devin.pipesnphysics.engine;
 
 import de.devin.pipesnphysics.engine.core.Graph;
 import de.devin.pipesnphysics.engine.core.Node;
+import de.devin.pipesnphysics.engine.flow.FlowSite;
 import de.devin.pipesnphysics.engine.solve.NetworkSolver;
 import de.devin.pipesnphysics.engine.solve.NetworkSolver.BranchSpec;
 import de.devin.pipesnphysics.engine.solve.NetworkSolver.NodeSpec;
@@ -26,6 +27,7 @@ import java.util.List;
  */
 final class DisplayFields {
     private final Graph graph;
+    private final FlowSite site;
     private final int[] solverIndex;
     private final List<NodeSpec> nodeSpecs;
     private final List<Boolean> canSupply;
@@ -42,9 +44,10 @@ final class DisplayFields {
     private final boolean[] ceilingKnown;
     private final double[] boostAhead;
 
-    DisplayFields(Graph graph, int[] solverIndex, List<NodeSpec> nodeSpecs, List<Boolean> canSupply,
+    DisplayFields(Graph graph, FlowSite site, int[] solverIndex, List<NodeSpec> nodeSpecs, List<Boolean> canSupply,
                   List<BranchSpec> branches, NetworkSolver.Result result, boolean gas) {
         this.graph = graph;
+        this.site = site;
         this.solverIndex = solverIndex;
         this.nodeSpecs = nodeSpecs;
         this.canSupply = canSupply;
@@ -227,7 +230,8 @@ final class DisplayFields {
     /** The head a fresh supply would have if its surface sat exactly at this node. */
     private double anchorHead(NodeSpec spec, Node node) {
         if (spec.capacitance() > 0) return spec.head();
-        return NetworkSolver.surfaceHead(node.worldY(), node.worldY(), 0, gas);
+        double y = site.centerY(node.pos());
+        return NetworkSolver.surfaceHead(y, y, 0, gas);
     }
 
     /** Publish per graph node, keeping the strongest ceiling (and its anchor) across fluid passes. */

@@ -49,15 +49,28 @@ public class FluidTankMassMixin implements BlockEntitySubLevelActor {
                     subLevel.getLevel().getGameTime(), subLevel.getLevel().dimension());
         }
 
-        // Momentum-driven head: record the rigid body's linear velocity and a reference position each
-        // physics step so the engine can differentiate it into a frame acceleration and tilt the fluid
-        // opposite it (the linear counterpart of the centrifugal push). Controller reports once per body.
+        // Momentum-driven head: record the rigid body's linear velocity and center position each
+        // physics step so the engine can differentiate it into a horizontal frame acceleration and
+        // tilt the fluid opposite it. Every tank controller calls this, so pass the controller's
+        // position as reporter id and let MomentumField pin one reporter per sub-level.
         if (self.isController() && PipesNPhysicsConfig.ENABLE_MOMENTUM_HEAD.get()) {
             Vector3dc velocity = handle.getLinearVelocity();
-            Vec3 origin = SableCompat.getWorldPos(subLevel.getLevel(), self.getBlockPos());
-            MomentumField.record(subLevel.getUniqueId().toString(),
+            var pose = subLevel.logicalPose();
+            double originX, originY, originZ;
+            if (pose != null) {
+                var pos = pose.position();
+                originX = pos.x();
+                originY = pos.y();
+                originZ = pos.z();
+            } else {
+                Vec3 origin = SableCompat.getWorldPos(subLevel.getLevel(), self.getBlockPos());
+                originX = origin.x;
+                originY = origin.y;
+                originZ = origin.z;
+            }
+            MomentumField.record(subLevel.getUniqueId().toString(), self.getBlockPos().asLong(),
                     velocity.x(), velocity.y(), velocity.z(),
-                    origin.x, origin.y, origin.z, timeStep, subLevel.getLevel().getGameTime());
+                    originX, originY, originZ, timeStep, subLevel.getLevel().getGameTime());
         }
 
         if (!PipesNPhysicsConfig.ENABLE_DYNAMIC_TANK_MASS.get()) return;

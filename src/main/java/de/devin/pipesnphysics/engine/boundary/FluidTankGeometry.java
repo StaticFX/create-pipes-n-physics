@@ -6,6 +6,7 @@ import de.devin.pipesnphysics.mixin.FluidTankAccessor;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -104,5 +105,12 @@ public final class FluidTankGeometry {
         double halfY = vertical / 2.0;
         double halfZ = axis == Direction.Axis.Z ? length / 2.0 : width / 2.0;
         return SableCompat.getColumnBaseYAtCenter(level, controllerPos, halfX, halfY, halfZ, vertical);
+    }
+
+    /** World-space geometric center of a multiblock tank or horizontal fluid vessel. */
+    public static Vec3 worldCenter(Level level, BlockPos controllerPos, FluidTankBlockEntity controller) {
+        int[] size = extent(controller);
+        return SableCompat.getWorldPos(level, controllerPos,
+                size[0] / 2.0, size[1] / 2.0, size[2] / 2.0);
     }
 }

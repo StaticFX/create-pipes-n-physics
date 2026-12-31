@@ -1,7 +1,7 @@
 package de.devin.pipesnphysics.engine.store;
 
 import com.simibubi.create.content.fluids.pipes.AxisPipeBlock;
-import de.devin.pipesnphysics.compat.SableCompat;
+import de.devin.pipesnphysics.engine.motion.MotionHead;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.Level;
@@ -32,9 +32,9 @@ public final class PipeWindow {
 
     private PipeWindow() {}
 
-    /** World-Y of the draw LIP of an opening through this cell: the aperture bottom for a bore cell, the block bottom for a riser. */
+    /** Effective-Y of the draw LIP of an opening through this cell: the aperture bottom for a bore cell, the block bottom for a riser. */
     public static double lipY(Level level, BlockPos pos) {
-        double cellBottom = SableCompat.getWorldY(level, pos) - 0.5;
+        double cellBottom = MotionHead.effectiveY(level, pos) - 0.5;
         return fillsFullBlock(level, pos) ? cellBottom : cellBottom + LIP_BOTTOM;
     }
 
@@ -45,7 +45,7 @@ public final class PipeWindow {
      * suction takes the puddle under the pipe too.
      */
     public static double drawLipY(Level level, BlockPos opening, boolean pumpPulls) {
-        return pumpPulls ? SableCompat.getWorldY(level, opening) - 0.5 : lipY(level, opening);
+        return pumpPulls ? MotionHead.effectiveY(level, opening) - 0.5 : lipY(level, opening);
     }
 
     /**
@@ -63,7 +63,7 @@ public final class PipeWindow {
      */
     public static double drawLipY(Level level, BlockPos opening, boolean pumpPulls, boolean gas) {
         if (!gas) return drawLipY(level, opening, pumpPulls);
-        double cellTop = SableCompat.getWorldY(level, opening) + 0.5;
+        double cellTop = MotionHead.effectiveY(level, opening) + 0.5;
         if (pumpPulls) return -cellTop;
         return -(fillsFullBlock(level, opening) ? cellTop : cellTop - LIP_BOTTOM);
     }
@@ -75,9 +75,9 @@ public final class PipeWindow {
                 && state.getValue(AxisPipeBlock.AXIS) == Direction.Axis.Y;
     }
 
-    /** World-Y of the bottom of a cell's fluid window — bore floor horizontal, block bottom vertical. */
+    /** Effective-Y of the bottom of a cell's fluid window — bore floor horizontal, block bottom vertical. */
     public static double bottomY(Level level, BlockPos pos) {
-        double cellBottom = SableCompat.getWorldY(level, pos) - 0.5;
+        double cellBottom = MotionHead.effectiveY(level, pos) - 0.5;
         return fillsFullBlock(level, pos) ? cellBottom : cellBottom + BORE_BOTTOM;
     }
 

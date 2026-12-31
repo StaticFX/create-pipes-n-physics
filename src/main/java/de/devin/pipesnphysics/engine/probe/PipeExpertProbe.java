@@ -1,6 +1,5 @@
 package de.devin.pipesnphysics.engine.probe;
 
-import de.devin.pipesnphysics.compat.SableCompat;
 import de.devin.pipesnphysics.engine.FlowTrace;
 import de.devin.pipesnphysics.engine.Solution;
 import de.devin.pipesnphysics.engine.flow.SettleNote;
@@ -8,6 +7,7 @@ import de.devin.pipesnphysics.engine.graph.Edge;
 import de.devin.pipesnphysics.engine.graph.Graph;
 import de.devin.pipesnphysics.engine.graph.GraphCache;
 import de.devin.pipesnphysics.engine.graph.Node;
+import de.devin.pipesnphysics.engine.motion.MotionHead;
 import de.devin.pipesnphysics.engine.net.PipeExpert;
 import de.devin.pipesnphysics.engine.store.PipeStore;
 import net.minecraft.core.BlockPos;
@@ -25,7 +25,7 @@ final class PipeExpertProbe {
         Solution.Reason reason = solution.edgeReasons().get(edge.index());
         SettleNote settle = solution.settleNotes()[edge.index()];
         return new PipeExpert(solution.edgeFlows().get(edge.index()).mbPerTick(), head,
-                (float) SableCompat.getWorldY(level, pos), headA, headB, cell, edge.length(),
+                (float) MotionHead.effectiveY(level, pos), headA, headB, cell, edge.length(),
                 PipeStore.capacityMb(), graph.nodes().size(), graph.edges().size(),
                 reason == null ? -1 : (byte) reason.ordinal(), settle == null ? -1 : (byte) settle.ordinal(),
                 solveAge(level, graph), recent(level, graph, edge));
@@ -37,7 +37,7 @@ final class PipeExpertProbe {
             solved = Math.max(solved, solution.edgeFlows().get(edge.index()).mbPerTick());
         }
         float head = head(solution, node.index());
-        return new PipeExpert(solved, head, (float) SableCompat.getWorldY(level, pos), Float.NaN, Float.NaN,
+        return new PipeExpert(solved, head, (float) MotionHead.effectiveY(level, pos), Float.NaN, Float.NaN,
                 -1, 0, PipeStore.capacityMb(), graph.nodes().size(), graph.edges().size(),
                 (byte) -1, (byte) -1, solveAge(level, graph), new int[0]);
     }

@@ -2,7 +2,6 @@ package de.devin.pipesnphysics.engine;
 
 import de.devin.pipesnphysics.engine.flow.SettleNote;
 import de.devin.pipesnphysics.PipesNPhysicsConfig;
-import de.devin.pipesnphysics.compat.SableCompat;
 import de.devin.pipesnphysics.engine.boundary.BoundaryColumn;
 import de.devin.pipesnphysics.engine.boundary.RelayDetector;
 import de.devin.pipesnphysics.engine.bridge.ColumnVessel;
@@ -13,6 +12,7 @@ import de.devin.pipesnphysics.engine.core.Parcel;
 import de.devin.pipesnphysics.engine.graph.Edge;
 import de.devin.pipesnphysics.engine.graph.Graph;
 import de.devin.pipesnphysics.engine.graph.Node;
+import de.devin.pipesnphysics.engine.motion.MotionHead;
 import de.devin.pipesnphysics.engine.pump.Pumps;
 import de.devin.pipesnphysics.engine.solve.NetworkSolver;
 import de.devin.pipesnphysics.engine.store.PipeStore;
@@ -227,7 +227,7 @@ public final class FlowSolver {
             PipeStore.Store store = PipeStore.at(level, cell);
             wet = store != null && store.amount() > 0;
         }
-        return wet ? SableCompat.getWorldY(level, cell) - suction
+        return wet ? MotionHead.effectiveY(level, cell) - suction
                 : PipeWindow.lipY(level, cell) - Math.min(primeAllowance, suction);
     }
 
@@ -258,7 +258,7 @@ public final class FlowSolver {
         // carrying are both read off the same pass over its cells.
         for (int i = 0; i < edge.pipes().size(); i++) {
             BlockPos pos = edge.pipes().get(i);
-            double cellY = SableCompat.getWorldY(level, pos);
+            double cellY = MotionHead.effectiveY(level, pos);
             PipeStore.Store cell = stores ? PipeStore.at(level, pos) : null;
             int held = cell == null ? 0 : cell.amount();
             if (Double.isNaN(crestHeight) || cellY > crestHeight) {
