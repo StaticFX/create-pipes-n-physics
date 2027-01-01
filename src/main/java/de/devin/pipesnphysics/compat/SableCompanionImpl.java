@@ -75,6 +75,19 @@ class SableCompanionImpl implements SableCompatProvider {
     }
 
     @Override
+    public SubLevelPose getSubLevelPose(Level level, BlockPos pos) {
+        SubLevelAccess sub = SableCompanion.INSTANCE.getContaining(level, pos);
+        if (sub == null) return null;
+        Pose3dc pose = sub.logicalPose();
+        if (pose == null) return null;
+        var position = pose.position();
+        var orientation = pose.orientation();
+        return new SubLevelPose(sub.getUniqueId().toString(),
+                position.x(), position.y(), position.z(),
+                orientation.x(), orientation.y(), orientation.z(), orientation.w());
+    }
+
+    @Override
     public boolean isOnSubLevel(Level level, BlockPos pos) {
         return SableCompanion.INSTANCE.getContaining(level, pos) != null;
     }
@@ -95,8 +108,14 @@ class SableCompanionImpl implements SableCompatProvider {
 
     @Override
     public Vec3 getWorldPos(Level level, BlockPos pos) {
+        return getWorldPos(level, pos, 0.5, 0.5, 0.5);
+    }
+
+    @Override
+    public Vec3 getWorldPos(Level level, BlockPos pos, double offsetX, double offsetY, double offsetZ) {
         Vector3d result = SableCompanion.INSTANCE.projectOutOfSubLevel(level,
-                new Vector3d(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5), new Vector3d());
+                new Vector3d(pos.getX() + offsetX, pos.getY() + offsetY, pos.getZ() + offsetZ),
+                new Vector3d());
         return new Vec3(result.x, result.y, result.z);
     }
 

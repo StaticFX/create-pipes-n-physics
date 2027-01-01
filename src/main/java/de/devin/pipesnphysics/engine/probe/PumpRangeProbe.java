@@ -3,7 +3,6 @@ package de.devin.pipesnphysics.engine.probe;
 import de.devin.pipesnphysics.engine.core.Parcel;
 import de.devin.pipesnphysics.engine.bridge.FluidKinds;
 import de.devin.pipesnphysics.PipesNPhysicsConfig;
-import de.devin.pipesnphysics.compat.SableCompat;
 import de.devin.pipesnphysics.engine.FlowSolver;
 import de.devin.pipesnphysics.engine.Solution;
 import de.devin.pipesnphysics.engine.graph.Edge;
@@ -12,6 +11,7 @@ import de.devin.pipesnphysics.engine.graph.GraphBuilder;
 import de.devin.pipesnphysics.engine.graph.GraphCache;
 import de.devin.pipesnphysics.engine.graph.Node;
 import de.devin.pipesnphysics.engine.graph.PipeGeometry;
+import de.devin.pipesnphysics.engine.motion.MotionHead;
 import de.devin.pipesnphysics.engine.net.PumpRangePayload;
 import de.devin.pipesnphysics.engine.pump.Pumps;
 import net.minecraft.core.BlockPos;
@@ -105,7 +105,8 @@ public final class PumpRangeProbe {
         if (carriesGas(graph, solution, pump)) return List.of();
 
         Double known = solution.nodeHeads().get(pump.index());
-        double supplyHead = known != null ? known : pump.worldY();
+        double pumpY = MotionHead.effectiveY(level, pumpPos);
+        double supplyHead = known != null ? known : pumpY;
         // The fallback's anchor is NaN, NOT the pump's own head: an anchor is a SUPPLY SURFACE, and
         // when no reservoir seeded the field there is no surface — only the self-anchor fiction at
         // the pump's own centre (§6). Saying "here" would make the push side hide every cell that
@@ -114,7 +115,7 @@ public final class PumpRangeProbe {
         // nothing supplying it is painted by its reach alone. The push CEILING still seeds from
         // supplyHead — that one is a real elevation either way.
         Reach fallback = new Reach(
-                pump.worldY(), Double.NaN, supplyHead + pumpHead, pump.worldY() - suction);
+                pumpY, Double.NaN, supplyHead + pumpHead, pumpY - suction);
 
         Walker walker = new Walker(level, graph, solution, fallback, suction,
                 FlowSolver.pumpPrimeAllowance(pumpHead));
@@ -132,8 +133,8 @@ public final class PumpRangeProbe {
             Reach seedReach = walker.reachOn(edge, seedFloor);
             List<PumpRangePayload.RangeCell> seedPath = new ArrayList<>();
             seedPath.add(new PumpRangePayload.RangeCell(pumpPos.asLong(),
-                    seedReach.marginAt(pump.worldY(), pull),
-                    seedReach.aboveSupplyAt(pump.worldY()), false));
+                    seedReach.marginAt(pumpY, pull),
+                    seedReach.aboveSupplyAt(pumpY), false));
             walker.walk(edge, pump.index(), seedPath, pull, seedFloor);
         }
         return walker.paths;
@@ -246,7 +247,7 @@ public final class PumpRangeProbe {
                 }
                 floor = Math.max(floor, FlowSolver.drawableFloorAt(level, cell, primeAllowance));
                 Reach here = reach.withFloor(floor);
-                double cellY = SableCompat.getWorldY(level, cell);
+                double cellY = MotionHead.effectiveY(level, cell);
                 float margin = here.marginAt(cellY, pull);
                 path.add(new PumpRangePayload.RangeCell(
                         cell.asLong(), margin, here.aboveSupplyAt(cellY), true));
@@ -265,9 +266,10 @@ public final class PumpRangeProbe {
                 floor = Math.max(floor, FlowSolver.drawableFloorAt(level, far.pos(), primeAllowance));
             }
             Reach atFar = reach.withFloor(floor);
-            float farMargin = atFar.marginAt(far.worldY(), pull);
+            double farY = MotionHead.effectiveY(level, far.pos());
+            float farMargin = atFar.marginAt(farY, pull);
             path.add(new PumpRangePayload.RangeCell(far.pos().asLong(), farMargin,
-                    atFar.aboveSupplyAt(far.worldY()), farIsCell));
+                    atFar.aboveSupplyAt(farY), farIsCell));
 
             if (far.isJunction() && !beyondAllowance(farMargin, pull) && visited.add(farIndex)) {
                 boolean branched = false;

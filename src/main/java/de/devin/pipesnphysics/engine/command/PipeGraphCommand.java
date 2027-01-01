@@ -30,6 +30,7 @@ import de.devin.pipesnphysics.engine.graph.Graph;
 import de.devin.pipesnphysics.engine.graph.GraphCache;
 import de.devin.pipesnphysics.engine.graph.Node;
 import de.devin.pipesnphysics.engine.graph.PipeGeometry;
+import de.devin.pipesnphysics.engine.motion.MotionHead;
 import de.devin.pipesnphysics.engine.net.GraphOverlayPayload;
 import de.devin.pipesnphysics.engine.net.PipeStatusPayload;
 import de.devin.pipesnphysics.engine.net.PumpRangePayload;
@@ -456,7 +457,7 @@ public final class PipeGraphCommand {
                             ? "carrying a gas — its reach is not an elevation"
                             : "the pump is not turning") + ")";
         }
-        double y = pump.worldY();
+        double y = MotionHead.effectiveY(level, pump.pos());
         return String.format("      §7reach: push §f%s §7· pull §f%s",
                 push == null ? "—" : String.format("%.2f ↑ (ceiling %.2f)", push, y + push),
                 pull == null ? "—" : String.format("%.2f ↓ (floor %.2f)", pull, y - pull));
@@ -840,7 +841,7 @@ public final class PipeGraphCommand {
         for (int i = 0; i < pointCount; i++) {
             double frac = pointCount == 1 ? 0 : (double) i / (pointCount - 1);
             double head = headA + (headB - headA) * frac;
-            pressures.add((float) (head - SableCompat.getWorldY(level, orderedFromA.get(i))));
+            pressures.add((float) (head - MotionHead.effectiveY(level, orderedFromA.get(i))));
         }
         return pressures;
     }

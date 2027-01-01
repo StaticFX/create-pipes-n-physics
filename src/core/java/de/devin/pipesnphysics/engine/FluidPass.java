@@ -116,7 +116,7 @@ final class FluidPass {
         // settled on, so a throttled run's readouts match the flow it actually solved.
         branches = governed.branches();
 
-        new DisplayFields(graph, solverIndex, nodeSpecs, canSupply, branches, result, gas)
+        new DisplayFields(graph, site, solverIndex, nodeSpecs, canSupply, branches, result, gas)
                 .writeInto(results);
 
         int[] island = islands(result);

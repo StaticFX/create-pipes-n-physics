@@ -72,6 +72,14 @@ public class SableCompat {
     }
 
     /**
+     * The logical rigid-body pose of the physics sub-level containing this cell, or null when off
+     * a sub-level or before its pose is ready.
+     */
+    public static SubLevelPose getSubLevelPose(Level level, BlockPos pos) {
+        return PROVIDER.getSubLevelPose(level, pos);
+    }
+
+    /**
      * Whether this cell sits on a physics sub-level at all — the cheap (no-allocation) form of
      * {@link #getSubLevelId}. A cell off one rides no rigid body: it cannot move, so anything
      * sourced from its motion is inert by construction and need not be measured or remembered.
@@ -117,6 +125,14 @@ public class SableCompat {
 
     public static Vec3 getWorldPos(Level level, BlockPos pos) {
         return PROVIDER.getWorldPos(level, pos);
+    }
+
+    /**
+     * World-space position of a point at {@code (pos.x + offsetX, pos.y + offsetY, pos.z + offsetZ)}
+     * in plot coordinates — e.g. a multiblock tank's geometric center.
+     */
+    public static Vec3 getWorldPos(Level level, BlockPos pos, double offsetX, double offsetY, double offsetZ) {
+        return PROVIDER.getWorldPos(level, pos, offsetX, offsetY, offsetZ);
     }
 
     /**
@@ -202,6 +218,11 @@ public class SableCompat {
         }
 
         @Override
+        public SubLevelPose getSubLevelPose(Level level, BlockPos pos) {
+            return null;
+        }
+
+        @Override
         public boolean isOnSubLevel(Level level, BlockPos pos) {
             return false;
         }
@@ -219,6 +240,11 @@ public class SableCompat {
         @Override
         public Vec3 getWorldPos(Level level, BlockPos pos) {
             return Vec3.atCenterOf(pos);
+        }
+
+        @Override
+        public Vec3 getWorldPos(Level level, BlockPos pos, double offsetX, double offsetY, double offsetZ) {
+            return new Vec3(pos.getX() + offsetX, pos.getY() + offsetY, pos.getZ() + offsetZ);
         }
 
         @Override

@@ -8,6 +8,7 @@ import de.devin.pipesnphysics.engine.core.Node;
 import de.devin.pipesnphysics.engine.core.Parcel;
 import de.devin.pipesnphysics.engine.flow.FlowSite;
 import de.devin.pipesnphysics.engine.graph.Graph;
+import de.devin.pipesnphysics.engine.motion.MotionHead;
 import de.devin.pipesnphysics.engine.store.PipeGates;
 import de.devin.pipesnphysics.engine.store.PipeStore;
 import de.devin.pipesnphysics.engine.store.PipeWindow;
@@ -34,7 +35,7 @@ public final class WorldSite implements FlowSite {
 
     @Override
     public double centerY(Cell pos) {
-        return SableCompat.getWorldY(level, CoreGraphs.pos(pos));
+        return MotionHead.effectiveY(level, CoreGraphs.pos(pos));
     }
 
     @Override

@@ -3,7 +3,6 @@ package de.devin.pipesnphysics.engine.probe;
 import de.devin.pipesnphysics.engine.core.Parcel;
 import de.devin.pipesnphysics.engine.bridge.FluidKinds;
 import de.devin.pipesnphysics.PipesNPhysicsConfig;
-import de.devin.pipesnphysics.compat.SableCompat;
 import de.devin.pipesnphysics.engine.EdgeFlow;
 import de.devin.pipesnphysics.engine.FlowSolver;
 import de.devin.pipesnphysics.engine.Solution;
@@ -14,6 +13,7 @@ import de.devin.pipesnphysics.engine.graph.GraphCache;
 import de.devin.pipesnphysics.engine.graph.Node;
 import de.devin.pipesnphysics.engine.graph.PipeGeometry;
 import de.devin.pipesnphysics.engine.boundary.BoundaryColumn;
+import de.devin.pipesnphysics.engine.motion.MotionHead;
 import de.devin.pipesnphysics.engine.net.PipeStatusPayload;
 import de.devin.pipesnphysics.engine.pump.Pumps;
 import de.devin.pipesnphysics.engine.store.PipeStore;
@@ -114,7 +114,7 @@ public final class PipeProbe {
         float runWorstPressure = 0;
         boolean hasPressure = heads.known();
         if (hasPressure) {
-            pressure = (float) (heads.interpolatedAt(edge, cell) - SableCompat.getWorldY(level, pos));
+            pressure = (float) (heads.interpolatedAt(edge, cell) - MotionHead.effectiveY(level, pos));
             runWorstPressure = runWorstPressure(level, solution, edge, heads.a(), heads.b(), pressure);
         }
 
@@ -195,7 +195,7 @@ public final class PipeProbe {
         if (fluid.isEmpty() && heads.known()) {
             FluidStack rest = FluidKinds.stack(solution.restFluids().getOrDefault(edge.index(), Parcel.EMPTY));
             if (!rest.isEmpty()
-                    && heads.interpolatedAt(edge, cell) >= SableCompat.getWorldY(level, pos) - 0.45) {
+                    && heads.interpolatedAt(edge, cell) >= MotionHead.effectiveY(level, pos) - 0.45) {
                 fluid = rest;
             }
         }
@@ -238,7 +238,7 @@ public final class PipeProbe {
     /** Headroom and budget seeded from one ceiling node — shared by the edge-cell and node probes. */
     private static Headroom headroomAt(ServerLevel level, Solution solution, int ceilingNode,
                                        double ceiling, BlockPos pos, FluidStack fluid) {
-        double cellY = SableCompat.getWorldY(level, pos);
+        double cellY = MotionHead.effectiveY(level, pos);
         return new Headroom(true, (float) (ceiling - cellY),
                 budget(solution, ceilingNode, ceiling, cellY, fluid));
     }
@@ -317,7 +317,7 @@ public final class PipeProbe {
         for (int i = 0; i < edge.pipes().size(); i++) {
             double frac = (i + 1.0) / (edge.length() + 1);
             double head = headA + (headB - headA) * frac;
-            double y = SableCompat.getWorldY(level, edge.pipes().get(i));
+            double y = MotionHead.effectiveY(level, edge.pipes().get(i));
             worst = Math.min(worst, (float) (head - y));
         }
         return worst;
@@ -520,7 +520,7 @@ public final class PipeProbe {
         Double head = solution.nodeHeads().get(node.index());
         boolean hasPressure = head != null;
         float pressure = hasPressure
-                ? (float) (head - SableCompat.getWorldY(level, pos)) : 0;
+                ? (float) (head - MotionHead.effectiveY(level, pos)) : 0;
 
         Double ceiling = solution.nodeCeilings().get(node.index());
         Headroom headroom = ceiling != null

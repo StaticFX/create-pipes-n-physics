@@ -14,10 +14,12 @@ interface SableCompatProvider {
     SubLevelFrame clientFrame(Level level, BlockPos pos, float partialTicks);
     List<SubLevelFrame> clientFramesNear(Level level, Vec3 center, double radius, float partialTicks);
     String getSubLevelId(Level level, BlockPos pos);
+    SubLevelPose getSubLevelPose(Level level, BlockPos pos);
     boolean isOnSubLevel(Level level, BlockPos pos);
     boolean isSubLevelReady(Level level, BlockPos pos);
     double getWorldY(Level level, BlockPos pos);
     Vec3 getWorldPos(Level level, BlockPos pos);
+    Vec3 getWorldPos(Level level, BlockPos pos, double offsetX, double offsetY, double offsetZ);
     double getUpProjectionY(Level level, BlockPos pos);
     double getColumnBaseY(Level level, BlockPos pos, int width, int height);
     double getColumnBaseYAtCenter(Level level, BlockPos pos, double halfX, double halfY, double halfZ,
